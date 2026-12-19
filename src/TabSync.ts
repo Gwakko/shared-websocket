@@ -1,4 +1,5 @@
 import './utils/disposable';
+import { callAll } from './utils/safe';
 import type { Unsubscribe, Logger } from './types';
 
 interface SyncMessage {
@@ -134,7 +135,7 @@ export class TabSync implements Disposable {
   private emit(key: string, value: unknown): void {
     const set = this.listeners.get(key);
     if (set) {
-      for (const fn of set) fn(value);
+      callAll(set, value);
     }
   }
 

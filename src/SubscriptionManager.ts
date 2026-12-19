@@ -1,3 +1,4 @@
+import { callAll } from './utils/safe';
 import './utils/disposable';
 import type { EventHandler, Unsubscribe } from './types';
 
@@ -35,9 +36,7 @@ export class SubscriptionManager implements Disposable {
   emit(event: string, data: unknown, raw?: unknown): void {
     this.lastMessages.set(event, data);
     const set = this.handlers.get(event);
-    if (set) {
-      for (const fn of set) fn(data, raw);
-    }
+    if (set) callAll(set, data, raw);
   }
 
   getLastMessage(event: string): unknown | undefined {

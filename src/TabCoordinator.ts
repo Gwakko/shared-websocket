@@ -1,3 +1,4 @@
+import { callAll } from './utils/safe';
 import './utils/disposable';
 import { MessageBus } from './MessageBus';
 import { generateId } from './utils/id';
@@ -106,7 +107,7 @@ export class TabCoordinator implements Disposable {
         if (this._isLeader && !this.disposed) {
           this._isLeader = false;
           this.stopHeartbeat();
-          for (const fn of this.onLoseLeadershipFns) fn();
+          callAll(this.onLoseLeadershipFns);
         }
       }),
     );
@@ -154,7 +155,7 @@ export class TabCoordinator implements Disposable {
     this._isLeader = false;
     this.stopHeartbeat();
     this.bus.publish(COORD.ABDICATE, { tabId: this.tabId });
-    for (const fn of this.onLoseLeadershipFns) fn();
+    callAll(this.onLoseLeadershipFns);
   }
 
   onBecomeLeader(fn: () => void): Unsubscribe {
@@ -199,7 +200,7 @@ export class TabCoordinator implements Disposable {
     try {
       if (this._isLeader) {
         if (this.healthCheck && !this.healthCheck()) {
-          for (const fn of this.onLeaderUnhealthyFns) fn();
+          callAll(this.onLeaderUnhealthyFns);
         }
         return;
       }
@@ -260,7 +261,7 @@ export class TabCoordinator implements Disposable {
     this._isLeader = true;
     this.stopLeaderCheck();
     this.startHeartbeat();
-    for (const fn of this.onBecomeLeaderFns) fn();
+    callAll(this.onBecomeLeaderFns);
   }
 
   private startHeartbeat(): void {

@@ -1,3 +1,4 @@
+import { callAll } from './utils/safe';
 import './utils/disposable';
 import { generateId } from './utils/id';
 import type { BusMessage, Unsubscribe } from './types';
@@ -70,9 +71,9 @@ export class MessageBus implements Disposable {
   private handleMessage(msg: BusMessage): void {
     // Handle response to pending request
     if (msg.type === 'response') {
-      const payload = msg.data as { requestId: string; result: unknown };
-      const pending = this.pendingRequests.get(payload.requestId);
-      if (pending) {
+      const payload = msg.data as { requestId: string; result: unknown } | null | undefined;
+      const pending = payload ? this.pendingRequests.get(payload.requestId) : undefined;
+      if (payload && pending) {
         clearTimeout(pending.timer);
         this.pendingRequests.delete(payload.requestId);
         pending.resolve(payload.result);
@@ -81,9 +82,7 @@ export class MessageBus implements Disposable {
     }
 
     const listeners = this.listeners.get(msg.topic);
-    if (listeners) {
-      for (const fn of listeners) fn(msg);
-    }
+    if (listeners) callAll(listeners, msg);
   }
 
   private postMessage(partial: Pick<BusMessage, 'topic' | 'type' | 'data'>): void {

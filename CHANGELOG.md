@@ -45,6 +45,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Fast reconnects no longer replay pending frames twice.** Overlapping
   post-connect replays are now invalidated per connection.
 
+- **A throwing handler no longer breaks the others.** An exception in one
+  `on()` / `onConnect()` / `TabSync.on()` / bus / socket listener used to abort
+  the whole fan-out (skipping sibling handlers, channel routing and the
+  `Channel.ready` ack matchers) and could propagate into the sender. Each
+  listener now runs isolated and its error is surfaced via `reportError`
+  (`window.onerror` / Sentry see it). A malformed bus `response` without a
+  payload is ignored instead of throwing.
+
 ## [0.17.3]
 
 ### Changed

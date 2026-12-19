@@ -1,3 +1,4 @@
+import { callAll } from './utils/safe';
 import './utils/disposable';
 import { backoff } from './utils/backoff';
 import { SOCKET_DEFAULTS } from './constants';
@@ -130,7 +131,7 @@ export class SharedSocket implements Disposable {
       } catch {
         data = ev.data;
       }
-      for (const fn of this.onMessageFns) fn(data);
+      callAll(this.onMessageFns, data);
     };
 
     this.ws.onclose = (ev) => {
@@ -309,7 +310,7 @@ export class SharedSocket implements Disposable {
 
   private setState(state: SocketState): void {
     this._state = state;
-    for (const fn of this.onStateChangeFns) fn(state);
+    callAll(this.onStateChangeFns, state);
   }
 
   [Symbol.dispose](): void {

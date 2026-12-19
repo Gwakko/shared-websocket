@@ -1,3 +1,4 @@
+import { callAll } from './utils/safe';
 import './utils/disposable';
 import type { SocketState, Unsubscribe, EventHandler } from './types';
 
@@ -52,7 +53,7 @@ export class WorkerSocket implements Disposable {
 
   private setState(s: SocketState): void {
     this._state = s;
-    for (const fn of this.onStateChangeFns) fn(s);
+    callAll(this.onStateChangeFns, s);
   }
 
   async connect(): Promise<void> {
@@ -83,11 +84,11 @@ export class WorkerSocket implements Disposable {
       switch (msg.type) {
         case 'state':
           this._state = msg.state;
-          for (const fn of this.onStateChangeFns) fn(msg.state);
+          callAll(this.onStateChangeFns, msg.state);
           break;
 
         case 'message':
-          for (const fn of this.onMessageFns) fn(msg.data);
+          callAll(this.onMessageFns, msg.data);
           break;
 
         case 'url-request':
