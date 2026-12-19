@@ -4,7 +4,13 @@ import type { EventHandler, Unsubscribe } from './types';
 
 export class SubscriptionManager implements Disposable {
   private handlers = new Map<string, Set<EventHandler>>();
+  /**
+   * Last payload per event, for `getLastMessage`. Bounded: event names can be
+   * high-cardinality (ids in the name), and an unbounded map would pin every
+   * payload ever received. Least-recently-emitted entries are evicted first.
+   */
   private lastMessages = new Map<string, unknown>();
+  private static readonly MAX_LAST_MESSAGES = 1000;
 
   on(event: string, handler: EventHandler): Unsubscribe {
     let set = this.handlers.get(event);
@@ -34,7 +40,12 @@ export class SubscriptionManager implements Disposable {
   }
 
   emit(event: string, data: unknown, raw?: unknown): void {
+    this.lastMessages.delete(event); // re-insert → most recent last
     this.lastMessages.set(event, data);
+    if (this.lastMessages.size > SubscriptionManager.MAX_LAST_MESSAGES) {
+      const oldest = this.lastMessages.keys().next().value;
+      if (oldest !== undefined) this.lastMessages.delete(oldest);
+    }
     const set = this.handlers.get(event);
     if (set) callAll(set, data, raw);
   }
@@ -44,6 +55,9 @@ export class SubscriptionManager implements Disposable {
   }
 
   async *stream(event: string, signal?: AbortSignal): AsyncGenerator<unknown> {
+    // Already aborted: nothing to wait for (the 'abort' event would never fire
+    // again, so the loop below would block forever).
+    if (signal?.aborted) return;
     const queue: unknown[] = [];
     let resolve: (() => void) | null = null;
     let done = false;

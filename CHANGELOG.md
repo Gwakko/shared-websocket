@@ -57,6 +57,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   previously stopped monitoring heartbeats, so if the replacement leader later
   died the connection stayed down until a visibility change.
 
+- **`stream()` with an already-aborted `AbortSignal` no longer hangs forever**,
+  and `SubscriptionManager`'s last-message cache is bounded (1000 entries,
+  oldest evicted) instead of retaining a payload for every event name ever seen.
+
 ## [0.17.3]
 
 ### Changed
