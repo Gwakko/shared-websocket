@@ -4,21 +4,6 @@ All notable changes to `@gwakko/shared-websocket` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-### Fixed
-
-- **A tab opened after the others now catches up on shared state.** `sync()`
-  values and the auth state only travelled as live broadcasts, so a tab opened
-  later started empty: `getSync()` blank, `isAuthenticated === false`, and — after
-  a leader handover — no token to re-login with (the server silently stayed
-  unauthenticated) and no token refresh. On creation a tab now asks the open tabs
-  for a snapshot (first reply wins; anything received live in the meantime beats
-  it) and applies it, notifying `onSync` / `onAuthChange` listeners. Nothing is
-  persisted: a tab that opens alone starts empty. The auth token is part of the
-  snapshot (same-origin `BroadcastChannel`, one-shot reply topic) so the new tab
-  can log in again if it becomes leader.
-
 ## [0.20.0] - 2026-12-19
 
 ### Added
@@ -37,6 +22,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   transport (or an auth frame dropped by middleware) fails closed with the
   `failed` state and a token-free `debug` log. See *Auth transport* in
   `docs/api-reference.md` for the server-side requirements.
+
+### Fixed
+- **A tab opened after the others now catches up on shared state.** `sync()`
+  values and the auth state only travelled as live broadcasts, so a tab opened
+  later started empty: `getSync()` blank, `isAuthenticated === false`, and — after
+  a leader handover — no token to re-login with (the server silently stayed
+  unauthenticated) and no token refresh. On creation a tab now asks the open tabs
+  for a snapshot (first reply wins; anything received live in the meantime beats
+  it) and applies it, notifying `onSync` / `onAuthChange` listeners. Nothing is
+  persisted: a tab that opens alone starts empty. The auth token is part of the
+  snapshot (same-origin `BroadcastChannel`, one-shot reply topic) so the new tab
+  can log in again if it becomes leader.
 
 ### Security
 
