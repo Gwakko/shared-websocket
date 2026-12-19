@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **CI and provenance publishing.** GitHub Actions run typecheck, tests and build on
+  Node 20/22; publishing a GitHub release runs `npm publish --provenance` (needs an
+  `NPM_TOKEN` automation secret).
 - **Svelte adapter** (`@gwakko/shared-websocket/svelte`): `socketEvent`, `socketStatus`
   and `socketSync` stores implementing Svelte's store contract with no `svelte`
   dependency; listeners attach on the first subscriber and detach on the last.
