@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Svelte adapter** (`@gwakko/shared-websocket/svelte`): `socketEvent`, `socketStatus`
+  and `socketSync` stores implementing Svelte's store contract with no `svelte`
+  dependency; listeners attach on the first subscriber and detach on the last.
 - **`idempotencyField`** — stamps every `send()` with a unique envelope id that stays
   constant across outbox retries and leader handovers, so servers can de-duplicate
   at-least-once deliveries. A value in `extras` overrides it.

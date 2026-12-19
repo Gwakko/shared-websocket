@@ -5,6 +5,7 @@ export default defineConfig({
     index: 'src/index.ts',
     react: 'src/adapters/react/index.ts',
     vue: 'src/adapters/vue/index.ts',
+    svelte: 'src/adapters/svelte/index.ts',
     sync: 'src/sync.ts',
     'sync-react': 'src/adapters/react/sync.ts',
     'sync-vue': 'src/adapters/vue/sync.ts',

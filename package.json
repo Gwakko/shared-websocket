@@ -22,6 +22,11 @@
       "import": "./dist/vue.js",
       "require": "./dist/vue.cjs"
     },
+    "./svelte": {
+      "types": "./dist/adapters/svelte/index.d.ts",
+      "import": "./dist/svelte.js",
+      "require": "./dist/svelte.cjs"
+    },
     "./sync": {
       "types": "./dist/sync.d.ts",
       "import": "./dist/sync.js",
@@ -63,6 +68,7 @@
     "real-time",
     "react",
     "vue",
+    "svelte",
     "web-worker",
     "sync"
   ],

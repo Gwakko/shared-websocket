@@ -324,3 +324,22 @@ call with a unique id **once**, before buffering, so every re-delivery of that
 message carries the same id and the server can discard repeats. Pass your own
 value in `extras` (same field name) to use a business key instead. The server
 must actually perform the de-duplication.
+
+## Svelte adapter (`@gwakko/shared-websocket/svelte`)
+
+Store-contract helpers that work with `$store` syntax in Svelte 3/4/5. They do
+not import `svelte`, and they attach socket listeners only while subscribed.
+
+```svelte
+<script>
+  import { socketEvent, socketStatus, socketSync } from '@gwakko/shared-websocket/svelte';
+  import { ws } from './ws';
+
+  const tick = socketEvent(ws, 'trading.tick');      // latest event value
+  const status = socketStatus(ws);                   // { connected, state, tabRole, isAuthenticated }
+  const theme = socketSync(ws, 'theme', 'light');    // writable, synced across tabs
+</script>
+
+<p>{$status.connected ? 'online' : 'offline'} · {$tick?.price}</p>
+<button on:click={() => ($theme = 'dark')}>Dark</button>
+```
