@@ -10,6 +10,7 @@ import { IncomingPipeline } from './IncomingPipeline';
 import { Outbox } from './Outbox';
 import { SubscriptionRegistry } from './SubscriptionRegistry';
 import { AuthManager } from './AuthManager';
+import { TabStateSync } from './TabStateSync';
 import { PushManager, type PushConfig } from './PushManager';
 import { BUS, LIFECYCLE, WS_DEFAULTS, MESSAGE_BUS_CHANNEL, syncEventKey } from './constants';
 import type { SharedWebSocketOptions, TabRole, Unsubscribe, EventHandler, Channel, EventProtocol, EventMap, Logger, Middleware, FrameKind, FramePayload, ChannelAckResult, StreamOptions } from './types';
@@ -105,6 +106,8 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
   private readonly auth: AuthManager;
   /** Routes events to render/native notifications by target tab. */
   private readonly pushManager: PushManager;
+  /** Late-joiner bootstrap: pulls sync/auth state from tabs that were open first. */
+  private readonly tabState: TabStateSync;
   /** Listeners for every raw incoming frame (post-deserialize, post-middleware). */
   private rawFrameListeners = new Set<(raw: unknown) => void>();
   /**
@@ -172,6 +175,18 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
       on: (event, handler) => this.on(event, handler),
       isLeader: () => this.coordinator.isLeader,
       isActive: () => this.isActive,
+      log: this.log,
+    });
+
+    this.tabState = new TabStateSync({
+      bus: this.bus,
+      syncEntries: () => [...this.syncStore.entries()],
+      applySync: (key, value) => {
+        this.syncStore.set(key, value);
+        this.subs.emit(syncEventKey(key), value);
+      },
+      exportAuth: () => this.auth.exportState(),
+      applyAuth: (snapshot) => this.auth.applyState(snapshot),
       log: this.log,
     });
 
@@ -251,6 +266,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
     // Sync across tabs
     this.cleanups.push(
       this.bus.subscribe<{ key: string; value: unknown }>(BUS.SYNC, (msg) => {
+        this.tabState.noteLiveSync(msg.key); // live value beats a late-joiner snapshot
         this.syncStore.set(msg.key, msg.value);
         this.subs.emit(syncEventKey(msg.key), msg.value);
       }),
@@ -342,6 +358,9 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
       window.addEventListener('pagehide', onPageHide, { signal });
       window.addEventListener('pageshow', onPageShow, { signal });
     }
+
+    // Everything is wired — catch up on shared state this tab missed by opening late.
+    this.tabState.request();
   }
 
   get connected(): boolean {
@@ -1113,6 +1132,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
     this.requestResponderCleanup = null;
 
     this.coordinator[Symbol.dispose]();
+    this.tabState[Symbol.dispose]();
     this.auth[Symbol.dispose]();
     this.outbox[Symbol.dispose]();
     this.subscriptions[Symbol.dispose]();

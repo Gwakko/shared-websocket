@@ -157,7 +157,9 @@ Notes:
   never part of the follower → leader `ws:dispatch` frames (a follower just hints the
   leader). `BroadcastChannel` is same-origin only, so this doesn't widen who can read it,
   but any script running on your origin can still observe that topic — keep third-party
-  scripts off the page.
+  scripts off the page. A tab opened later receives the token the same way (a one-shot
+  `ws:state:<id>` reply to its snapshot request) so it can log in again if it is promoted
+  to leader.
 
 URL with existing query parameters is safe — token is appended without breaking anything (uses `URL` + `searchParams.set()`):
 ```typescript

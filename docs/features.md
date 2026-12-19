@@ -789,6 +789,14 @@ Sync state across tabs via BroadcastChannel — no server roundtrip.
 
 > **Need sync without WebSocket?** Use the standalone [TabSync](./tab-sync.md) — same BroadcastChannel API, zero WebSocket code: `import { TabSync } from '@gwakko/shared-websocket/sync'`
 
+> **Tabs opened later catch up.** A new tab asks the tabs that are already open for
+> their `sync()` values and auth state right after it is created, so `getSync()` /
+> `onSync()` / `isAuthenticated` reflect what happened before it opened (listeners fire
+> once, a moment after construction). Anything the new tab receives live in the
+> meantime wins over the snapshot, and a tab that opens alone simply starts empty.
+> The snapshot comes from the other tabs' memory — it is not persisted, so values
+> are gone once every tab is closed.
+
 **Vanilla TypeScript**
 
 ```typescript

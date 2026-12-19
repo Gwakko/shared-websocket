@@ -59,6 +59,8 @@ export const BUS = {
    * (`getSync` / `onSync` / `sync`) and is never carried by DISPATCH frames.
    */
   AUTH_TOKEN: 'ws:auth-token',
+  /** A freshly opened tab asks the others for the shared state it missed (sync store + auth). */
+  STATE_REQUEST: 'ws:state-request',
   /** Lifecycle events broadcast to all tabs. */
   LIFECYCLE: 'ws:lifecycle',
 } as const;
@@ -67,6 +69,8 @@ export const BUS = {
 export const busPendingReply = (replyId: string): string => `ws:pending:${replyId}`;
 /** Reply topic for a subscription gather keyed by replyId. */
 export const busSubsReply = (replyId: string): string => `ws:subs:${replyId}`;
+/** Reply topic for a late-joiner state snapshot keyed by replyId. */
+export const busStateReply = (replyId: string): string => `ws:state:${replyId}`;
 
 // ─── Internal lifecycle event keys (SubscriptionManager) ─────────────────────
 /**
@@ -119,6 +123,8 @@ export const WS_DEFAULTS = {
   OUTBOUND_BUFFER_SIZE: 100,
   /** Cross-tab subscription-gather window (ms). */
   GATHER_SUBS_TIMEOUT: 150,
+  /** How long a new tab waits for a state snapshot from existing tabs (ms). */
+  STATE_SNAPSHOT_TIMEOUT: 150,
   /** Cross-tab pending-dispatch-gather window (ms). */
   GATHER_PENDING_TIMEOUT: 100,
   /** Default request/response timeout (ms). */

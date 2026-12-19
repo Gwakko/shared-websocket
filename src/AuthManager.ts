@@ -49,6 +49,12 @@ export class AuthManager implements Disposable {
    * promoted to leader can re-login.
    */
   private token: string | undefined;
+  /**
+   * True once this tab learned its auth state from a live event (own call, a
+   * remote broadcast, or revocation). A late-joiner snapshot is older than that
+   * and must not overwrite it.
+   */
+  private stateTouched = false;
   /** Auth-scoped channels — auto-left on deauth/revocation. */
   private readonly authChannels = new Map<string, Channel>();
   /** Auth-scoped topics — auto-unsubscribed on deauth/revocation. */
@@ -66,6 +72,7 @@ export class AuthManager implements Disposable {
     // Token fan-out from whichever tab called authenticate()/deauthenticate().
     this.cleanups.push(
       this.deps.bus.subscribe<{ token?: string }>(BUS.AUTH_TOKEN, (msg) => {
+        this.stateTouched = true;
         this.token = msg.token;
       }),
     );
@@ -130,6 +137,7 @@ export class AuthManager implements Disposable {
    */
   authenticate(token: string): void {
     this._isAuthenticated = true;
+    this.stateTouched = true;
     this.lastRefreshAt = Date.now(); // a fresh token resets refresh staleness
     this.token = token;
     this.deps.bus.broadcast(BUS.AUTH_TOKEN, { token });
@@ -175,6 +183,7 @@ export class AuthManager implements Disposable {
    * drop auth-scoped subscriptions on logout, and notify `onAuthChange`.
    */
   applyRemoteAuthState(authenticated: boolean | undefined): void {
+    this.stateTouched = true;
     this._isAuthenticated = !!authenticated;
     // Logout/revocation elsewhere: this tab's private channels/topics must go
     // too, otherwise their handlers and registry entries survive and get
@@ -188,6 +197,7 @@ export class AuthManager implements Disposable {
 
   /** Forget the runtime token and tell the owner to stop reusing any static connect token. */
   private clearCredentials(): void {
+    this.stateTouched = true;
     this.token = undefined;
     this.deps.onCredentialsCleared?.();
   }
@@ -204,6 +214,24 @@ export class AuthManager implements Disposable {
     this.authTopics.clear();
     for (const ch of channels) ch.leave();
     for (const topic of topics) this.deps.unsubscribeTopic(topic);
+  }
+
+  /** Auth state to hand to a newly opened tab, or `undefined` if there is none. */
+  exportState(): { authenticated: boolean; token?: string } | undefined {
+    if (!this._isAuthenticated) return undefined;
+    return { authenticated: true, ...(this.token ? { token: this.token } : {}) };
+  }
+
+  /**
+   * Adopt auth state from a late-joiner snapshot. Ignored if this tab already
+   * saw a live auth event (that is newer). Notifies `onAuthChange` listeners.
+   */
+  applyState(snapshot: { authenticated: boolean; token?: string }): void {
+    if (this.stateTouched || !snapshot.authenticated) return;
+    this._isAuthenticated = true;
+    this.token = snapshot.token;
+    this.deps.subs.emit(LIFECYCLE.AUTH, true);
+    this.deps.log.debug('[SharedWS] auth state adopted from another tab');
   }
 
   /** Re-send the auth-login frame from synced state after a fresh connect. */
