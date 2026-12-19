@@ -154,6 +154,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
       heartbeatInterval: options.leaderHeartbeat,
       leaderTimeout: options.leaderTimeout,
       leaderPingTimeout: options.leaderPingTimeout,
+      locks: options.leaderLock && typeof navigator !== 'undefined' ? (navigator.locks ?? null) : null,
     });
 
     // Outgoing pipeline + outbox. The outbox replays via the pipeline's

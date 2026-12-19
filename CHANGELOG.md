@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`leaderLock`** (opt-in) — Web Locks accelerator for leader failover: a closed or
+  crashed leader releases its lock instantly and a follower elects immediately instead
+  of waiting for `leaderTimeout`. The existing election still arbitrates.
 - **CI and provenance publishing.** GitHub Actions run typecheck, tests and build on
   Node 20/22; publishing a GitHub release runs `npm publish --provenance` (needs an
   `NPM_TOKEN` automation secret).

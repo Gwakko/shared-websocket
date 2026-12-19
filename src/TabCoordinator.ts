@@ -5,7 +5,26 @@ import { generateId } from './utils/id';
 import { COORD, COORD_DEFAULTS, coordPongReply } from './constants';
 import type { Unsubscribe } from './types';
 
+/** The slice of `navigator.locks` the coordinator needs (injectable for tests). */
+export interface LockManagerLike {
+  request(
+    name: string,
+    options: { signal?: AbortSignal; ifAvailable?: boolean },
+    callback: (lock: unknown) => Promise<unknown> | unknown,
+  ): Promise<unknown>;
+}
+
 interface CoordinatorOptions {
+  /**
+   * Web Locks manager. When set, the leader holds an exclusive lock for its
+   * tenure and followers queue on it: the browser releases the lock the instant
+   * the leader tab closes or crashes, so a follower starts an election at once
+   * instead of waiting out `leaderTimeout`. The BroadcastChannel election still
+   * decides the winner, so this can only speed failover up, never split the brain.
+   */
+  locks?: LockManagerLike | null;
+  /** Lock name (default `'shared-ws:leader'`). */
+  lockName?: string;
   electionTimeout?: number;   // ms to wait for rejection (default 200)
   heartbeatInterval?: number; // ms between heartbeats (default 2000)
   leaderTimeout?: number;     // ms without heartbeat to trigger election (default 5000)
@@ -18,6 +37,11 @@ export class TabCoordinator implements Disposable {
   private leaderCheckTimer: ReturnType<typeof setInterval> | null = null;
   private lastHeartbeat = 0;
   private disposed = false;
+  private lockAbort: AbortController | null = null;
+  private releaseLock: (() => void) | null = null;
+  private lockRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly locks: LockManagerLike | null;
+  private readonly lockName: string;
 
   private onBecomeLeaderFns = new Set<() => void>();
   private onLoseLeadershipFns = new Set<() => void>();
@@ -52,6 +76,8 @@ export class TabCoordinator implements Disposable {
     private readonly tabId: string,
     options: CoordinatorOptions = {},
   ) {
+    this.locks = options.locks ?? null;
+    this.lockName = options.lockName ?? 'shared-ws:leader';
     this.electionTimeout = options.electionTimeout ?? COORD_DEFAULTS.ELECTION_TIMEOUT;
     this.heartbeatInterval = options.heartbeatInterval ?? COORD_DEFAULTS.HEARTBEAT_INTERVAL;
     this.leaderTimeout = options.leaderTimeout ?? COORD_DEFAULTS.LEADER_TIMEOUT;
@@ -107,6 +133,7 @@ export class TabCoordinator implements Disposable {
         if (this._isLeader && !this.disposed) {
           this._isLeader = false;
           this.stopHeartbeat();
+          this.releaseLock?.();
           callAll(this.onLoseLeadershipFns);
           // We're a follower now: watch the new leader. Without this the
           // demoted tab never notices if that leader later dies, and the
@@ -158,6 +185,7 @@ export class TabCoordinator implements Disposable {
     if (!this._isLeader) return;
     this._isLeader = false;
     this.stopHeartbeat();
+    this.releaseLock?.();
     this.bus.publish(COORD.ABDICATE, { tabId: this.tabId });
     callAll(this.onLoseLeadershipFns);
   }
@@ -264,6 +292,7 @@ export class TabCoordinator implements Disposable {
   private becomeLeader(): void {
     this._isLeader = true;
     this.stopLeaderCheck();
+    this.holdLock();
     this.startHeartbeat();
     callAll(this.onBecomeLeaderFns);
   }
@@ -287,6 +316,7 @@ export class TabCoordinator implements Disposable {
   private startLeaderCheck(): void {
     this.stopLeaderCheck();
     this.lastHeartbeat = Date.now();
+    this.watchLock();
     this.leaderCheckTimer = setInterval(() => {
       if (this.disposed || this.verifying) return;
       if (Date.now() - this.lastHeartbeat > this.leaderTimeout) {
@@ -300,6 +330,63 @@ export class TabCoordinator implements Disposable {
         });
       }
     }, COORD_DEFAULTS.LEADER_CHECK_INTERVAL);
+  }
+
+  /** Leader: take the leader lock for the length of the tenure (best effort). */
+  private holdLock(): void {
+    if (!this.locks || this.releaseLock) return;
+    this.cancelWatch();
+    void this.locks
+      .request(this.lockName, { ifAvailable: true }, (lock) => (lock ? this.hold() : undefined))
+      .catch(() => {});
+  }
+
+  /** Resolves when this tab stops leading; keeps the lock held until then. */
+  private hold(): Promise<void> {
+    return new Promise<void>((resolve) => {
+      this.releaseLock = () => {
+        this.releaseLock = null;
+        resolve();
+      };
+    });
+  }
+
+  /**
+   * Follower: queue for the leader lock. It is granted the moment the current
+   * holder's tab goes away; we then run a (still arbitrated) election.
+   */
+  private watchLock(): void {
+    if (!this.locks || this.disposed || this._isLeader || this.lockAbort) return;
+    const ac = new AbortController();
+    this.lockAbort = ac;
+    void this.locks
+      .request(this.lockName, { signal: ac.signal }, async () => {
+        // Keep `lockAbort` set until we finish: elect() ends in startLeaderCheck(),
+        // which would otherwise re-queue and spin while the lock is free.
+        if (this.disposed || this._isLeader || this.electionAbort) return;
+        await this.elect();
+        if (this._isLeader) await this.hold();
+      })
+      .catch(() => {})
+      .then(() => {
+        if (this.lockAbort === ac) this.lockAbort = null;
+        if (this.disposed || this._isLeader) return;
+        // Lost the election to a live leader that holds no lock (older tab or
+        // lock unavailable): back off instead of spinning.
+        this.lockRetryTimer = setTimeout(() => {
+          this.lockRetryTimer = null;
+          this.watchLock();
+        }, this.leaderTimeout);
+      });
+  }
+
+  private cancelWatch(): void {
+    this.lockAbort?.abort();
+    this.lockAbort = null;
+    if (this.lockRetryTimer) {
+      clearTimeout(this.lockRetryTimer);
+      this.lockRetryTimer = null;
+    }
   }
 
   private stopLeaderCheck(): void {
@@ -317,6 +404,8 @@ export class TabCoordinator implements Disposable {
     }
     this.stopHeartbeat();
     this.stopLeaderCheck();
+    this.cancelWatch();
+    this.releaseLock?.();
     for (const unsub of this.cleanups) unsub();
     this.cleanups = [];
     this.onBecomeLeaderFns.clear();

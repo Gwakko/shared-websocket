@@ -1140,3 +1140,19 @@ new SharedWebSocket('wss://api.example.com/ws', {
 // 'mqtt' — MQTT over WebSocket
 // 'wamp.2.json' — WAMP v2
 ```
+
+## leaderLock: instant failover via Web Locks
+
+```ts
+new SharedWebSocket(url, { leaderLock: true });
+```
+
+The leader holds an exclusive Web Lock for its tenure and followers queue on it.
+When the leader tab is closed or crashes, the browser releases the lock at once
+and a follower starts an election immediately, instead of waiting out
+`leaderTimeout` (5s by default). It is an accelerator only: the normal
+BroadcastChannel election still decides the winner, so it cannot cause two
+leaders. A live leader that holds no lock (e.g. a tab running an older version)
+is respected: the follower backs off for `leaderTimeout` and retries. Needs
+`navigator.locks` (all current browsers, secure context); silently ignored
+otherwise. Default: `false`.

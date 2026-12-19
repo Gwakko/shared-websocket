@@ -149,6 +149,14 @@ export interface SharedWebSocketOptions<TEvents extends EventMap = EventMap> {
    */
   leaderPingTimeout?: number;
   /**
+   * Use the Web Locks API to detect a dead leader instantly. The leader holds
+   * an exclusive lock; when its tab closes or crashes the browser releases it
+   * and a follower starts an election immediately instead of waiting out
+   * `leaderTimeout` (5s). Purely an accelerator: the normal election still
+   * picks the winner. Ignored where `navigator.locks` is unavailable. Default: false.
+   */
+  leaderLock?: boolean;
+  /**
    * Verify the leader (and take over if it's unresponsive) whenever this tab
    * becomes active again. Set to `false` to disable the active-tab recovery
    * and rely solely on heartbeat timeout. Default: `true`.
