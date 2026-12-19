@@ -367,3 +367,14 @@ const theme$ = syncStream(ws, 'theme', 'light');       // theme$.next('dark') sy
 ```ts
 const price = toSignal(eventStream<Tick>(ws, 'tick'));   // Angular signal
 ```
+
+## waitFor(): await the next event
+
+```ts
+const ready = await ws.waitFor('session.ready', { timeout: 5000 });
+const done = await ws.waitFor('order.done', { filter: (o) => o.id === id, signal });
+```
+
+Resolves with the first matching event's payload (in any tab). Rejects on
+`timeout`, on `signal` abort (`signal.reason`, `AbortError` by default) and when
+`filter` throws. The listener is always removed, so nothing leaks.

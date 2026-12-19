@@ -40,6 +40,16 @@ export interface SendLimits {
   maxRate?: { count: number; per: number };
 }
 
+/** Options for `waitFor()`. */
+export interface WaitForOptions<T = unknown> {
+  /** Reject with a timeout error after this many ms (default: wait forever). */
+  timeout?: number;
+  /** Reject with `signal.reason` (AbortError by default) when aborted. */
+  signal?: AbortSignal;
+  /** Resolve only for the first event this returns `true` for. */
+  filter?: (data: T) => boolean;
+}
+
 /** Options for `request()`. A bare number is still accepted as the timeout. */
 export interface RequestOptions {
   /** Timeout in ms (default 10s). */

@@ -15,7 +15,7 @@ import { AuthManager } from './AuthManager';
 import { TabStateSync } from './TabStateSync';
 import { PushManager, type PushConfig } from './PushManager';
 import { BUS, LIFECYCLE, WS_DEFAULTS, MESSAGE_BUS_CHANNEL, syncEventKey } from './constants';
-import type { SharedWebSocketOptions, SocketState, TabRole, Unsubscribe, EventHandler, Channel, EventProtocol, EventMap, RequestMap, RequestOptions, Logger, Middleware, FrameKind, FramePayload, ChannelAckResult, StreamOptions, SocketStats } from './types';
+import type { SharedWebSocketOptions, SocketState, TabRole, Unsubscribe, EventHandler, Channel, EventProtocol, EventMap, RequestMap, RequestOptions, WaitForOptions, Logger, Middleware, FrameKind, FramePayload, ChannelAckResult, StreamOptions, SocketStats } from './types';
 
 const DEFAULT_PROTOCOL: EventProtocol = {
   eventField: 'event',
@@ -707,6 +707,52 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   once(event: string, handler: (data: any, raw?: unknown) => void): Unsubscribe {
     return this.subs.once(event, handler);
+  }
+
+  /**
+   * Resolve with the next matching event's payload. Works in every tab, never
+   * leaks a listener (removed on resolve, timeout and abort), and a throwing
+   * `filter` rejects the promise.
+   *
+   * @example
+   * const ready = await ws.waitFor('session.ready', { timeout: 5000 });
+   * const mine = await ws.waitFor('order.done', { filter: (o) => o.id === id, signal });
+   */
+  waitFor<K extends string & keyof TEvents>(event: K, options?: WaitForOptions<TEvents[K]>): Promise<TEvents[K]>;
+  waitFor<T = unknown>(event: string, options?: WaitForOptions<T>): Promise<T>;
+  waitFor(event: string, options: WaitForOptions<unknown> = {}): Promise<unknown> {
+    const { timeout, signal, filter } = options;
+    if (signal?.aborted) return Promise.reject(abortReason(signal));
+    return new Promise((resolve, reject) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const cleanup = () => {
+        off();
+        if (timer !== undefined) clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+      };
+      const onAbort = () => {
+        cleanup();
+        reject(abortReason(signal!));
+      };
+      const off = this.subs.on(event, (data: unknown) => {
+        try {
+          if (filter && !filter(data)) return;
+        } catch (e) {
+          cleanup();
+          reject(e);
+          return;
+        }
+        cleanup();
+        resolve(data);
+      });
+      if (timeout !== undefined) {
+        timer = setTimeout(() => {
+          cleanup();
+          reject(new Error(`SharedWebSocket.waitFor: timeout for "${event}"`));
+        }, timeout);
+      }
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
   }
 
   off(event: string, handler?: EventHandler): void {

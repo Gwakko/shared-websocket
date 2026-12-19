@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`waitFor(event, { timeout, signal, filter })`** — promise for the next matching event,
+  with timeout/abort support and no leaked listeners.
 - **`resume`** — tabs track the last server event id (`ws.lastEventId`); after a reconnect or
   leader handover the leader sends a `resume` frame with it (after auth and re-joins) so the
   server can replay missed events.
