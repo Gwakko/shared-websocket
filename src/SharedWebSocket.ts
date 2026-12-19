@@ -16,7 +16,7 @@ import { AuthManager } from './AuthManager';
 import { TabStateSync } from './TabStateSync';
 import { PushManager, type PushConfig } from './PushManager';
 import { BUS, LIFECYCLE, WS_DEFAULTS, MESSAGE_BUS_CHANNEL, syncEventKey } from './constants';
-import type { SharedWebSocketOptions, SocketState, TabRole, Unsubscribe, EventHandler, Channel, EventProtocol, EventMap, RequestMap, RequestOptions, WaitForOptions, OnOptions, Logger, Middleware, FrameKind, FramePayload, ChannelAckResult, StreamOptions, SocketStats } from './types';
+import type { SharedWebSocketOptions, SocketState, TabRole, Unsubscribe, EventHandler, Channel, EventProtocol, EventMap, RequestMap, RequestOptions, WaitForOptions, WhenConnectedOptions, OnOptions, Logger, Middleware, FrameKind, FramePayload, ChannelAckResult, StreamOptions, SocketStats } from './types';
 
 const DEFAULT_PROTOCOL: EventProtocol = {
   eventField: 'event',
@@ -446,6 +446,40 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
    */
   get connected(): boolean {
     return this.connectionState === 'connected';
+  }
+
+  /**
+   * Resolve once this tab sees the connection as `connected` (immediately if it
+   * already is). Rejects on `timeout` or `signal` abort. Handy before a
+   * one-off action that must not be buffered, e.g. `await ws.whenConnected()`.
+   */
+  whenConnected(options: WhenConnectedOptions = {}): Promise<void> {
+    const { timeout, signal } = options;
+    if (signal?.aborted) return Promise.reject(abortReason(signal));
+    if (this.connected) return Promise.resolve();
+    return new Promise<void>((resolve, reject) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const cleanup = () => {
+        off();
+        if (timer !== undefined) clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+      };
+      const onAbort = () => {
+        cleanup();
+        reject(abortReason(signal!));
+      };
+      const off = this.onConnect(() => {
+        cleanup();
+        resolve();
+      });
+      if (timeout !== undefined) {
+        timer = setTimeout(() => {
+          cleanup();
+          reject(new Error('SharedWebSocket.whenConnected: timeout'));
+        }, timeout);
+      }
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
   }
 
   /** `'connecting' | 'connected' | 'reconnecting' | 'closed' | 'failed'`, as seen from this tab. */

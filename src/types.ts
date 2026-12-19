@@ -46,6 +46,14 @@ export interface OnOptions {
   replay?: boolean;
 }
 
+/** Options for `whenConnected()`. */
+export interface WhenConnectedOptions {
+  /** Reject with a timeout error after this many ms (default: wait forever). */
+  timeout?: number;
+  /** Reject with `signal.reason` (AbortError by default) when aborted. */
+  signal?: AbortSignal;
+}
+
 /** Options for `waitFor()`. */
 export interface WaitForOptions<T = unknown> {
   /** Reject with a timeout error after this many ms (default: wait forever). */

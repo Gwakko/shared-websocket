@@ -391,3 +391,14 @@ Handy when a component mounts after the event already arrived (a
 `BehaviorSubject`-like read). The cache lives in each tab's memory (all tabs
 receive every event, so each fills its own); `true` keeps at most 200 distinct
 event names. It starts empty in a tab opened later.
+
+## whenConnected(): await the connection
+
+```ts
+await ws.whenConnected({ timeout: 5000, signal });
+ws.send('hello', {});
+```
+
+Resolves as soon as this tab sees the connection as `connected` (immediately if
+it already is); rejects on `timeout` or `signal` abort. Unlike `send()`, which
+buffers while offline, this lets you gate an action on a live socket.
