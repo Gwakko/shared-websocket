@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>e2e</title>
+<script type="module">
+  import { SharedWebSocket } from '/dist/index.js';
+  const q = new URLSearchParams(location.search);
+  const ws = new SharedWebSocket(`ws://${location.host}`, {
+    leaderLock: q.get('lock') === '1',
+    leaderTimeout: 60000,
+    electionTimeout: 150,
+  });
+  window.ws = ws;
+  // ?crash=1 simulates an abrupt death: the tab never tells the others it is leaving.
+  if (q.get('crash') === '1') ws.coordinator.abdicate = () => {};
+  window.echoes = [];
+  ws.on('echo', (d) => window.echoes.push(d));
+  await ws.connect();
+  window.ready = true;
+</script>

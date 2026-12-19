@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Multi-tab e2e tests** (Playwright, real Chromium): one shared socket across tabs,
+  event fan-out, and `leaderLock` failover after an abrupt leader exit. Run with
+  `npm run test:e2e`; also a CI job.
 - **`leaderLock`** (opt-in) — Web Locks accelerator for leader failover: a closed or
   crashed leader releases its lock instantly and a follower elects immediately instead
   of waiting for `leaderTimeout`. The existing election still arbitrates.
