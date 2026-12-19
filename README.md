@@ -40,6 +40,8 @@ npm install @gwakko/shared-websocket     # npm
 npm install github:Gwakko/shared-websocket  # from GitHub
 ```
 
+Entry points: `@gwakko/shared-websocket` (core), `/react`, `/vue`, `/svelte`, `/observable` (Angular, RxJS, Solid), `/sync` (standalone tab sync) and `/sync/react`, `/sync/vue`.
+
 ## Quick Start
 
 ### Vanilla TypeScript
@@ -239,6 +241,18 @@ usePush('notification', {
 | **Debug/Logger** | `debug: true` + injectable logger (pino, Sentry) |
 | **Event Protocol** | Configurable field names (Socket.IO, Phoenix, Laravel Echo) |
 | **Auth** | URL param (`auth` callback / `authToken`) + runtime `authenticate()`/`deauthenticate()` |
+| **Request / Response** | `ws.request(event, data, { timeout, signal })` — abortable, typed per event via `SharedWebSocket<Events, Requests>` |
+| **Await helpers** | `ws.waitFor(event, { filter, timeout, signal })`, `ws.whenConnected()` |
+| **Glob subscriptions** | `ws.onPattern('order.*', (data, event) => …)` |
+| **Late-consumer cache** | `keepLast` + `ws.latest(event)` / `ws.on(event, fn, { replay: true })` |
+| **Incoming validation** | `ws.validate(event, guard)` drops malformed frames before any tab sees them; `onInvalid` hook |
+| **Send guard rails** | `sendLimits` (size / rate), `idempotencyField` (retry-stable ids), `messageTtl` (drop stale queued sends) |
+| **Resume** | `resume` — replays missed events after a reconnect via the last event id |
+| **Resilience** | `connectTimeout`, immediate reconnect on `online`, opt-in `leaderLock` (Web Locks) for instant failover |
+| **Sync extras** | `ws.unsync(key)`, `syncPersist` (localStorage) |
+| **Diagnostics** | `ws.stats` counters, `useSocketStats` hook |
+| **Typed channels** | `ws.channel<ChatEvents>(name)` |
+| **Svelte / Angular / RxJS** | `/svelte` stores and `/observable` streams — no framework dependency |
 | **Zero Dependencies** | Pure browser APIs |
 
 ## Processing Pipeline
@@ -267,6 +281,16 @@ Incoming: WebSocket.onmessage
 | `reconnectMaxRetries` | `number` | `Infinity` | Max attempts before giving up |
 | `heartbeatInterval` | `number` | `30000` | Ping interval (ms) |
 | `sendBuffer` | `number` | `100` | Buffered messages during reconnect |
+| `messageTtl` | `number` | `0` | Drop sends queued offline longer than this (ms); `0` keeps them |
+| `connectTimeout` | `number` | `0` | Abandon a connect attempt that has not opened after this many ms |
+| `reconnectOnOnline` | `boolean` | `true` | Reconnect at once when the browser fires `online` |
+| `leaderLock` | `boolean` | `false` | Web Locks accelerator for instant leader failover |
+| `sendLimits` | `{ maxMessageSize?, maxRate? }` | — | Reject oversized / too-frequent `send()` calls |
+| `idempotencyField` | `string` | — | Stamp every `send()` with a retry-stable id under this field |
+| `resume` | `boolean \| { idField?, event? }` | `false` | Ask the server to replay missed events after reconnect |
+| `keepLast` | `boolean \| string[]` | `false` | Remember the last payload per event (`ws.latest`) |
+| `syncPersist` | `boolean \| { keys?, storageKey?, storage? }` | `false` | Persist `sync()` values |
+| `onInvalid` | `(event, data) => void` | — | Called when `validate()` drops a frame |
 | `auth` | `() => string` | — | Token callback (each connect) |
 | `authToken` | `string` | — | Static token |
 | `authParam` | `string` | `"token"` | URL query param name |
