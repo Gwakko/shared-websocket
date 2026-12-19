@@ -11,7 +11,7 @@ import { Outbox } from './Outbox';
 import { SubscriptionRegistry } from './SubscriptionRegistry';
 import { AuthManager } from './AuthManager';
 import { PushManager, type PushConfig } from './PushManager';
-import { BUS, LIFECYCLE, WS_DEFAULTS, MESSAGE_BUS_CHANNEL } from './constants';
+import { BUS, LIFECYCLE, WS_DEFAULTS, MESSAGE_BUS_CHANNEL, syncEventKey } from './constants';
 import type { SharedWebSocketOptions, TabRole, Unsubscribe, EventHandler, Channel, EventProtocol, EventMap, Logger, Middleware, FrameKind, FramePayload, ChannelAckResult } from './types';
 
 const DEFAULT_PROTOCOL: EventProtocol = {
@@ -241,7 +241,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
     this.cleanups.push(
       this.bus.subscribe<{ key: string; value: unknown }>(BUS.SYNC, (msg) => {
         this.syncStore.set(msg.key, msg.value);
-        this.subs.emit(`sync:${msg.key}`, msg.value);
+        this.subs.emit(syncEventKey(msg.key), msg.value);
       }),
     );
 
@@ -720,7 +720,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
   }
 
   onSync<T>(key: string, fn: (value: T) => void): Unsubscribe {
-    return this.subs.on(`sync:${key}`, fn as EventHandler);
+    return this.subs.on(syncEventKey(key), fn as EventHandler);
   }
 
   /**

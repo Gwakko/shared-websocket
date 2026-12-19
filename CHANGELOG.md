@@ -29,6 +29,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   response (oldest first). Servers that reject unknown top-level fields should
   be told about `requestId`, or drop it in an outgoing middleware/`frameBuilder`.
 
+- **Server frames can no longer fire internal handlers by event name.** An
+  event such as `sync:<key>` or `$lifecycle:auth` used to trigger `onSync` /
+  `onAuthChange` etc. with attacker-chosen data. Internal keys now live in a
+  reserved namespace (prefix U+001E) and incoming events containing that
+  character are dropped. `$auth:revoked` remains a server-driven event by design
+  — make sure your server never relays user-supplied event names.
+
 ## [0.17.3]
 
 ### Changed

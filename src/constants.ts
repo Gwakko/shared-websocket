@@ -63,16 +63,25 @@ export const busPendingReply = (replyId: string): string => `ws:pending:${replyI
 export const busSubsReply = (replyId: string): string => `ws:subs:${replyId}`;
 
 // ─── Internal lifecycle event keys (SubscriptionManager) ─────────────────────
+/**
+ * Reserved prefix for library-internal handler keys (lifecycle, sync). ASCII
+ * RECORD SEPARATOR (U+001E): IncomingPipeline drops any server event whose name
+ * contains it, so a wire frame can never fire an internal handler by name.
+ */
+export const INTERNAL_KEY_PREFIX = '\u001e';
+/** Handler key for `onSync(key)` — internal namespace, unreachable from the wire. */
+export const syncEventKey = (key: string): string => `${INTERNAL_KEY_PREFIX}sync:${key}`;
+
 
 export const LIFECYCLE = {
-  CONNECT: '$lifecycle:connect',
-  DISCONNECT: '$lifecycle:disconnect',
-  RECONNECTING: '$lifecycle:reconnecting',
-  RECONNECT_FAILED: '$lifecycle:reconnectFailed',
-  LEADER: '$lifecycle:leader',
-  ERROR: '$lifecycle:error',
-  AUTH: '$lifecycle:auth',
-  ACTIVE: '$lifecycle:active',
+  CONNECT: '\u001e$lifecycle:connect',
+  DISCONNECT: '\u001e$lifecycle:disconnect',
+  RECONNECTING: '\u001e$lifecycle:reconnecting',
+  RECONNECT_FAILED: '\u001e$lifecycle:reconnectFailed',
+  LEADER: '\u001e$lifecycle:leader',
+  ERROR: '\u001e$lifecycle:error',
+  AUTH: '\u001e$lifecycle:auth',
+  ACTIVE: '\u001e$lifecycle:active',
 } as const;
 
 /** Sync-store key holding the runtime auth token. */

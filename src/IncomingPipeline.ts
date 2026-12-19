@@ -1,3 +1,4 @@
+import { INTERNAL_KEY_PREFIX } from './constants';
 import type { EventProtocol, Logger, Middleware } from './types';
 
 /** Envelope produced from a raw incoming frame, ready to fan out to tabs. */
@@ -53,6 +54,13 @@ export class IncomingPipeline {
     const msg = data as Record<string, unknown> | null | undefined;
     const event = (msg?.[this.proto.eventField] as string) ?? this.proto.defaultEvent;
     let payload = msg?.[this.proto.dataField] ?? data;
+
+    // Reserved namespace: internal handler keys (lifecycle, sync, channel scope)
+    // use this separator. A wire event containing it could fire them by name.
+    if (typeof event === 'string' && event.includes(INTERNAL_KEY_PREFIX)) {
+      this.log.warn('[SharedWS] ✗ incoming dropped: event name uses reserved character');
+      return null;
+    }
 
     // Per-event deserializer transforms data after global deserialize.
     const eventDeserializer = this.deserializers.get(event);

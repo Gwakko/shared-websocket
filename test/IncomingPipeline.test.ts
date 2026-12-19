@@ -51,3 +51,20 @@ describe('IncomingPipeline', () => {
     expect(p.process({ event: 'other', data: 'x' })?.data).toBe('x');
   });
 });
+
+describe('IncomingPipeline — reserved internal namespace', () => {
+  const proto = { eventField: 'event', dataField: 'data', defaultEvent: 'message' } as never;
+  const log = { debug() {}, info() {}, warn() {}, error() {} };
+
+  it('drops frames whose event name contains the reserved separator', () => {
+    const p = new IncomingPipeline(proto, log);
+    expect(p.process({ event: '\u001e$lifecycle:auth', data: false })).toBeNull();
+    expect(p.process({ event: 'a\u001esync:x', data: 1 })).toBeNull();
+    expect(p.process({ event: 'ok', data: 1 })).toEqual({ event: 'ok', data: 1, raw: { event: 'ok', data: 1 } });
+  });
+
+  it('does not throw on a non-string event field', () => {
+    const p = new IncomingPipeline(proto, log);
+    expect(() => p.process({ event: 42, data: 1 })).not.toThrow();
+  });
+});
