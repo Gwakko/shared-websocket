@@ -177,4 +177,21 @@ describe.each(SOURCES)('worker protocol — %s', (_name, path) => {
     w.send({ type: 'reconnect', url: 'wss://x/', protocols: ['chat', 'bearer.newer'] });
     expect(MockWebSocket.last().protocols).toEqual(['chat', 'bearer.newer']);
   });
+  it('params updates URL/protocols/auth frame for the NEXT reconnect without touching the live socket', async () => {
+    const w = await load(path);
+    w.send({ type: 'connect', url: 'wss://x/?token=old', protocols: ['chat'], firstMessage: { login: 'old' } });
+    const live = MockWebSocket.last();
+    live.open();
+
+    w.send({ type: 'params', url: 'wss://x/', protocols: ['chat'] }); // logout: token-free params
+    expect(MockWebSocket.instances).toHaveLength(1); // still the same live socket
+    expect(live.readyState).toBe(MockWebSocket.OPEN);
+
+    live.serverClose(1006);
+    await vi.advanceTimersByTimeAsync(2000); // automatic reconnect (no refreshUrl in this config)
+    expect(MockWebSocket.instances).toHaveLength(2);
+    expect(MockWebSocket.last().url).toBe('wss://x/');
+    MockWebSocket.last().open();
+    expect(MockWebSocket.last().sent).toEqual([]); // stale first-message auth frame is gone
+  });
 });

@@ -169,6 +169,23 @@ export class WorkerSocket implements Disposable {
     return { url: p.url, protocols: p.protocols, firstMessage: p.firstMessage };
   }
 
+  /**
+   * Stop using the static `authToken` for future (re)connects (logout / revocation).
+   * The live connection stays open. The worker keeps the URL it was last given for
+   * its own automatic reconnects, so push it the token-free params right away.
+   * (With an `auth()` callback the worker already asks for fresh params itself.)
+   */
+  clearAuthToken(): void {
+    if (!this.options.authToken) return;
+    this.options.authToken = undefined;
+    const worker = this.worker;
+    if (!worker || this.options.auth) return;
+    this.resolveConnectParams().then(
+      (p) => { if (this.worker === worker) worker.postMessage({ type: 'params', ...this.wireParams(p) }); },
+      () => { /* token-free params can't fail to resolve; nothing to do */ },
+    );
+  }
+
   /** Returns `false` when there is no worker or the socket gave up (`failed`). */
   send(data: unknown): boolean {
     if (!this.worker || this._state === 'failed') return false;
@@ -268,6 +285,7 @@ export class WorkerSocket implements Disposable {
         if (c.type === 'connect') { url = c.url; protocols = c.protocols || []; shouldReconnect = c.reconnect ?? true; maxDelay = c.reconnectMaxDelay || 30000; maxRetries = c.reconnectMaxRetries ?? Infinity; if (c.authFailureCloseCodes) authFailCodes = new Set(c.authFailureCloseCodes); hbInterval = c.heartbeatInterval || 30000; hbTimeout = c.heartbeatTimeout || 0; maxBuf = c.bufferSize || 100; if (c.pingPayload) pingPayload = JSON.stringify(c.pingPayload); refreshUrl = c.refreshUrl === true; firstMessage = c.firstMessage; connect(); }
         if (c.type === 'send') send(c.data);
         if (c.type === 'reconnect') { applyParams(c); manualReconnect(); }
+        if (c.type === 'params') applyParams(c);
         if (c.type === 'url' && awaitingUrl && !disposed && c.url) { awaitingUrl = false; applyParams(c); connect(); }
         if (c.type === 'url-failed' && awaitingUrl && !disposed) { awaitingUrl = false; setState('failed'); }
         if (c.type === 'disconnect') { disposed = true; awaitingUrl = false; stopHB(); if (reconnectTimer) clearTimeout(reconnectTimer); if (ws) { ws.onclose = null; if (ws.readyState < 2) ws.close(1000); ws = null; } buffer = []; setState('closed'); }

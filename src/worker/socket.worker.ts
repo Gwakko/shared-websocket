@@ -19,7 +19,7 @@
 type SocketState = 'connecting' | 'connected' | 'reconnecting' | 'closed' | 'failed';
 
 interface WorkerCommand {
-  type: 'connect' | 'send' | 'disconnect' | 'reconnect' | 'url' | 'url-failed';
+  type: 'connect' | 'send' | 'disconnect' | 'reconnect' | 'url' | 'url-failed' | 'params';
   url?: string;
   protocols?: string[];
   data?: unknown;
@@ -282,6 +282,11 @@ self.onmessage = (ev: MessageEvent<WorkerCommand>) => {
     case 'reconnect':
       applyParams(cmd);
       manualReconnect();
+      break;
+
+    case 'params':
+      // Update URL/protocols/auth frame for the NEXT (re)connect; the live socket is untouched.
+      applyParams(cmd);
       break;
 
     case 'url':

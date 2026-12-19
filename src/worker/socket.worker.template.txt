@@ -5,7 +5,7 @@
  * Then pass the URL to SharedWebSocket:
  *
  * Protocol (main thread ⇄ worker) — keep it in sync with the built-in worker:
- *   main → worker: connect | send | reconnect | disconnect | url | url-failed
+ *   main → worker: connect | send | reconnect | disconnect | url | url-failed | params
  *   worker → main: state | message | open | close | error | url-request
  *
  * `url-request` / `url` / `url-failed`: when `auth()` is configured, tokens in the
@@ -69,7 +69,7 @@ function deserialize(raw: string | ArrayBuffer): unknown {
 type SocketState = 'connecting' | 'connected' | 'reconnecting' | 'closed' | 'failed';
 
 interface WorkerCommand {
-  type: 'connect' | 'send' | 'disconnect' | 'reconnect' | 'url' | 'url-failed';
+  type: 'connect' | 'send' | 'disconnect' | 'reconnect' | 'url' | 'url-failed' | 'params';
   /** connect: initial URL · reconnect: freshly resolved URL · url: reply to url-request */
   url?: string;
   protocols?: string[];
@@ -308,6 +308,10 @@ self.onmessage = (ev: MessageEvent<WorkerCommand>) => {
     case 'reconnect':
       applyParams(cmd); // main re-resolved auth() for us
       manualReconnect();
+      break;
+    case 'params':
+      // Update URL/protocols/auth frame for the NEXT (re)connect; the live socket is untouched.
+      applyParams(cmd);
       break;
     case 'url':
       // Reply to `url-request`; ignore if superseded (manual reconnect/disconnect).

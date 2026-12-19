@@ -1,15 +1,13 @@
 import './utils/disposable';
 import { MessageBus } from './MessageBus';
 import { SubscriptionManager } from './SubscriptionManager';
-import { BUS, LIFECYCLE, AUTH_TOKEN_KEY } from './constants';
+import { BUS, LIFECYCLE } from './constants';
 import type { Channel, EventHandler, FrameKind, FramePayload, Logger, Unsubscribe } from './types';
 
 /** Everything AuthManager needs from its owner, injected to keep it decoupled. */
 export interface AuthManagerDeps {
   bus: MessageBus;
   subs: SubscriptionManager;
-  /** Shared cross-tab store; the auth token lives under `AUTH_TOKEN_KEY`. */
-  syncStore: Map<string, unknown>;
   isLeader: () => boolean;
   /** Current leader socket state, or undefined when this tab holds no socket. */
   socketState: () => string | undefined;
@@ -19,6 +17,12 @@ export interface AuthManagerDeps {
   dispatch: (kind: FrameKind, payload: FramePayload) => void;
   /** Leave a topic subscription (SharedWebSocket.unsubscribe). */
   unsubscribeTopic: (topic: string) => void;
+  /**
+   * Called whenever credentials are dropped (deauthenticate, remote logout,
+   * server revocation) so the owner can stop reusing a static connect token on
+   * later reconnects.
+   */
+  onCredentialsCleared?: () => void;
   /** Server event that signals auth was revoked (proto.authRevoked). */
   authRevokedEvent: string;
   /** Token provider for periodic refresh (options.refresh ?? options.auth). */
@@ -39,6 +43,12 @@ export interface AuthManagerDeps {
  */
 export class AuthManager implements Disposable {
   private _isAuthenticated = false;
+  /**
+   * Current runtime token. Private on purpose: it is NOT in the app-visible sync
+   * store. It is fanned out to the other tabs (BUS.AUTH_TOKEN) only so a tab
+   * promoted to leader can re-login.
+   */
+  private token: string | undefined;
   /** Auth-scoped channels — auto-left on deauth/revocation. */
   private readonly authChannels = new Map<string, Channel>();
   /** Auth-scoped topics — auto-unsubscribed on deauth/revocation. */
@@ -53,14 +63,25 @@ export class AuthManager implements Disposable {
   private cleanups: Unsubscribe[] = [];
 
   constructor(private readonly deps: AuthManagerDeps) {
-    // Conditional resume — a follower that re-authenticates hints the leader to
-    // reconnect IFF its socket had given up (auth-failure close code), so a
-    // healthy connection isn't disrupted.
+    // Token fan-out from whichever tab called authenticate()/deauthenticate().
+    this.cleanups.push(
+      this.deps.bus.subscribe<{ token?: string }>(BUS.AUTH_TOKEN, (msg) => {
+        this.token = msg.token;
+      }),
+    );
+
+    // A follower that (re-)authenticated hints the leader — no token in the hint,
+    // the leader already has it via BUS.AUTH_TOKEN (ordered before this message).
+    // If the leader's socket had given up (auth-failure close code) restart it;
+    // reauthenticate() then logs in on connect. Otherwise log in on the live socket.
     this.cleanups.push(
       this.deps.bus.subscribe<void>(BUS.AUTH_RESUME, () => {
-        if (this.deps.isLeader() && this.deps.socketState() === 'failed') {
+        if (!this.deps.isLeader()) return;
+        if (this.deps.socketState() === 'failed') {
           this.deps.log.info('[SharedWS] resume requested after auth — reconnecting failed socket');
           this.deps.reconnect();
+        } else if (this.token) {
+          this.deps.dispatch('auth-login', { data: this.token });
         }
       }),
     );
@@ -70,7 +91,7 @@ export class AuthManager implements Disposable {
       this.deps.subs.on(this.deps.authRevokedEvent, () => {
         this.leaveAuthSubscriptions();
         this._isAuthenticated = false;
-        this.deps.syncStore.delete(AUTH_TOKEN_KEY);
+        this.clearCredentials();
         this.deps.subs.emit(LIFECYCLE.AUTH, false);
         this.deps.log.warn('[SharedWS] auth revoked by server');
       }),
@@ -110,21 +131,23 @@ export class AuthManager implements Disposable {
   authenticate(token: string): void {
     this._isAuthenticated = true;
     this.lastRefreshAt = Date.now(); // a fresh token resets refresh staleness
-    this.deps.syncStore.set(AUTH_TOKEN_KEY, token);
-    this.deps.bus.broadcast(BUS.SYNC, { key: AUTH_TOKEN_KEY, value: token });
+    this.token = token;
+    this.deps.bus.broadcast(BUS.AUTH_TOKEN, { token });
     this.deps.bus.broadcast(BUS.LIFECYCLE, { type: 'auth', authenticated: true });
     this.deps.log.info('[SharedWS] authenticated');
 
     // If the leader's socket gave up, the new creds should restart it.
-    // reauthenticate() resends auth-login from syncStore once reconnected.
+    // reauthenticate() resends auth-login from the stored token once reconnected.
     if (this.deps.isLeader() && this.deps.socketState() === 'failed') {
       this.deps.reconnect();
       return;
     }
 
     if (!this.deps.isLeader()) {
-      // Followers can't see leader state — hint to reconnect IFF failed.
+      // Follower: don't push the token through the dispatch pipeline — just hint
+      // the leader, which already received it via BUS.AUTH_TOKEN.
       this.deps.bus.publish(BUS.AUTH_RESUME, undefined);
+      return;
     }
 
     this.deps.dispatch('auth-login', { data: token });
@@ -140,8 +163,8 @@ export class AuthManager implements Disposable {
 
     this._isAuthenticated = false;
     this.deps.dispatch('auth-logout', {});
-    this.deps.syncStore.delete(AUTH_TOKEN_KEY);
-    this.deps.bus.broadcast(BUS.SYNC, { key: AUTH_TOKEN_KEY, value: undefined });
+    this.clearCredentials();
+    this.deps.bus.broadcast(BUS.AUTH_TOKEN, { token: undefined });
     this.deps.bus.broadcast(BUS.LIFECYCLE, { type: 'auth', authenticated: false });
     this.deps.log.info('[SharedWS] deauthenticated');
   }
@@ -156,8 +179,17 @@ export class AuthManager implements Disposable {
     // Logout/revocation elsewhere: this tab's private channels/topics must go
     // too, otherwise their handlers and registry entries survive and get
     // re-joined on the next reconnect or leader handover.
-    if (!authenticated) this.leaveAuthSubscriptions();
+    if (!authenticated) {
+      this.leaveAuthSubscriptions();
+      this.clearCredentials();
+    }
     this.deps.subs.emit(LIFECYCLE.AUTH, authenticated);
+  }
+
+  /** Forget the runtime token and tell the owner to stop reusing any static connect token. */
+  private clearCredentials(): void {
+    this.token = undefined;
+    this.deps.onCredentialsCleared?.();
   }
 
   /**
@@ -177,7 +209,7 @@ export class AuthManager implements Disposable {
   /** Re-send the auth-login frame from synced state after a fresh connect. */
   reauthenticate(): void {
     if (!this._isAuthenticated) return;
-    const token = this.deps.syncStore.get(AUTH_TOKEN_KEY) as string | undefined;
+    const token = this.token;
     if (token) {
       this.deps.dispatch('auth-login', { data: token });
       this.deps.log.debug('[SharedWS] re-authenticated after reconnect');
@@ -266,6 +298,7 @@ export class AuthManager implements Disposable {
 
   [Symbol.dispose](): void {
     this.stopRefresh();
+    this.token = undefined;
     for (const unsub of this.cleanups) unsub();
     this.cleanups = [];
     this.authChannels.clear();

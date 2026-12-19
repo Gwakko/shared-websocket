@@ -222,4 +222,26 @@ describe('authTransport — WorkerSocket (main thread side)', () => {
     expect(String((errors[0] as Error).message)).not.toContain('no good');
     s[Symbol.dispose]();
   });
+  it('clearAuthToken() pushes token-free params to the worker (static token, no auth callback)', async () => {
+    const s = new WorkerSocket('wss://x/ws', { authToken: TOKEN, workerUrl: 'w.js' });
+    await s.connect();
+    const w = FakeWorker.instances[0];
+    expect(w.posted[0].url).toContain(TOKEN);
+
+    s.clearAuthToken();
+    await vi.advanceTimersByTimeAsync(5);
+    expect(w.posted[1]).toMatchObject({ type: 'params', url: 'wss://x/ws' });
+    expect(JSON.stringify(w.posted[1])).not.toContain(TOKEN);
+    s[Symbol.dispose]();
+  });
+
+  it('clearAuthToken() with an auth callback leaves refreshing to the worker (no extra message)', async () => {
+    const s = new WorkerSocket('wss://x/ws', { auth: () => TOKEN, authToken: TOKEN, workerUrl: 'w.js' });
+    await s.connect();
+    const w = FakeWorker.instances[0];
+    s.clearAuthToken();
+    await vi.advanceTimersByTimeAsync(5);
+    expect(w.posted).toHaveLength(1);
+    s[Symbol.dispose]();
+  });
 });

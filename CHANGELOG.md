@@ -23,6 +23,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `failed` state and a token-free `debug` log. See *Auth transport* in
   `docs/api-reference.md` for the server-side requirements.
 
+### Security
+
+- **A static `authToken` is no longer reused after logout or revocation.**
+  `deauthenticate()` (from any tab) and server `$auth:revoked` now drop it, so
+  later reconnects — main thread and Worker — don't silently re-authenticate via
+  the URL / subprotocol. The live connection stays open. New worker command
+  `params` (built-in worker, inline worker and template) updates the next
+  reconnect's URL without touching the live socket. An `auth()` callback is still
+  the app's to control.
+- **The runtime auth token no longer lives in the app-visible sync store.**
+  It was stored under the internal `$auth:token` sync key, readable via
+  `getSync()` / `onSync()` and overwritable via `sync()`. It is now a private field
+  of the auth manager, fanned out on a dedicated bus topic (`ws:auth-token`) only
+  so a newly promoted leader can re-login.
+- **Followers no longer push the token through the dispatch pipeline.**
+  `authenticate()` in a follower used to send an `auth-login` dispatch carrying the
+  token over `ws:dispatch`; it now just hints the leader (no token in the hint),
+  which logs in with the token it already holds.
+
 ## [0.19.1] - 2026-12-19
 
 ### Fixed

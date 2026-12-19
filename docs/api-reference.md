@@ -142,6 +142,23 @@ Notes:
 - With `'first-message'`, if your `frameBuilder` / middleware drops the `auth-login` frame the connection fails closed rather than connecting unauthenticated.
 - The token is still visible to your own JavaScript and to the `Sec-WebSocket-Protocol` header (subprotocol), so treat that header as sensitive in logs too. `'first-message'` keeps it out of the handshake entirely.
 
+### Token lifetime and exposure
+
+- **Logout / revocation.** `deauthenticate()`, a logout in *any* tab, and a server
+  `$auth:revoked` all make the library stop using the static `authToken` option: later
+  reconnects (in main-thread and Worker mode) open **without** it, so a dropped
+  connection can't silently log the user back in through the URL / subprotocol. The
+  live connection is left open for public events. An `auth()` callback is yours to
+  control — make it return nothing (or throw) after logout; the library keeps calling it.
+- **Cross-tab handling.** The runtime token passed to `authenticate(token)` is kept in a
+  private field, **not** in the `sync` store: `getSync` / `onSync` / `sync` can neither
+  read nor overwrite it. It is sent to the other tabs on its own `BroadcastChannel`
+  topic (`ws:auth-token`) only so a tab promoted to leader can log in again, and it is
+  never part of the follower → leader `ws:dispatch` frames (a follower just hints the
+  leader). `BroadcastChannel` is same-origin only, so this doesn't widen who can read it,
+  but any script running on your origin can still observe that topic — keep third-party
+  scripts off the page.
+
 URL with existing query parameters is safe — token is appended without breaking anything (uses `URL` + `searchParams.set()`):
 ```typescript
 // URL already has params — works fine

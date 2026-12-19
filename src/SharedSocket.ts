@@ -222,6 +222,16 @@ export class SharedSocket implements Disposable {
   }
 
   /**
+   * Stop using the static `authToken` for future (re)connects — called on
+   * logout/revocation so a reconnect doesn't silently re-authenticate through
+   * the URL/subprotocol. The live connection is left open (public events keep
+   * flowing); an `auth()` callback is the app's to control and is untouched.
+   */
+  clearAuthToken(): void {
+    this.opts.authToken = undefined;
+  }
+
+  /**
    * Manually trigger a reconnect. Resets the retry counter and clears any
    * scheduled backoff so the next attempt happens immediately. Use after
    * `state === 'failed'` to let the user retry, or any time to force a

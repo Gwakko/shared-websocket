@@ -51,8 +51,14 @@ export const BUS = {
   REQUEST: 'ws:request',
   /** Follower asks the leader to reconnect. */
   RECONNECT: 'ws:reconnect',
-  /** Follower hint to reconnect a failed socket after re-auth. */
+  /** Follower hint (NO token) to the leader after authenticate(): reconnect if failed, else send auth-login. */
   AUTH_RESUME: 'ws:authenticate-resume',
+  /**
+   * Runtime auth token fan-out, so whichever tab becomes leader can re-login.
+   * Deliberately NOT a `sync` key: it never enters the app-visible sync store
+   * (`getSync` / `onSync` / `sync`) and is never carried by DISPATCH frames.
+   */
+  AUTH_TOKEN: 'ws:auth-token',
   /** Lifecycle events broadcast to all tabs. */
   LIFECYCLE: 'ws:lifecycle',
 } as const;
@@ -84,8 +90,6 @@ export const LIFECYCLE = {
   ACTIVE: '\u001e$lifecycle:active',
 } as const;
 
-/** Sync-store key holding the runtime auth token. */
-export const AUTH_TOKEN_KEY = '$auth:token';
 
 // ─── Tuning defaults ─────────────────────────────────────────────────────────
 

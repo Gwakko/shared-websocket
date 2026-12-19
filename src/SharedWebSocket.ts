@@ -49,6 +49,8 @@ interface SocketAdapter {
   connect(): void | Promise<void>;
   send(data: unknown): boolean | void;
   reconnect(): void;
+  /** Drop the static connect token (auth callbacks are untouched). */
+  clearAuthToken?(): void;
   disconnect(): void;
   onMessage(fn: EventHandler): Unsubscribe;
   onStateChange(fn: (state: string) => void): Unsubscribe;
@@ -114,6 +116,8 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
   private requestResponderCleanup: Unsubscribe | null = null;
   /** Incremented per 'connected' event; invalidates stale post-connect replays. */
   private connectionSeq = 0;
+  /** Set on logout/revocation: the static `authToken` option is no longer sent on connect. */
+  private staticTokenCleared = false;
 
   constructor(
     private readonly url: string,
@@ -149,12 +153,16 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
     this.auth = new AuthManager({
       bus: this.bus,
       subs: this.subs,
-      syncStore: this.syncStore,
       isLeader: () => this.coordinator.isLeader,
       socketState: () => this.socket?.state,
       reconnect: () => this.reconnect(),
       dispatch: (kind, payload) => this.dispatch(kind, payload),
       unsubscribeTopic: (topic) => this.unsubscribe(topic),
+      onCredentialsCleared: () => {
+        // Logout / revocation: a static `authToken` must not authenticate later reconnects.
+        this.staticTokenCleared = true;
+        this.socket?.clearAuthToken?.();
+      },
       authRevokedEvent: this.proto.authRevoked,
       refresh: this.options.refresh ?? this.options.auth,
       refreshInterval: this.options.refreshTokenInterval,
@@ -987,7 +995,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
         ...socketOptions,
         workerUrl: this.options.workerUrl,
         auth: this.options.auth,
-        authToken: this.options.authToken,
+        authToken: this.staticTokenCleared ? undefined : this.options.authToken,
         authParam: this.options.authParam,
         ...this.authTransportOptions(),
       });
@@ -997,7 +1005,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
     return new SharedSocket(this.url, {
       ...socketOptions,
       auth: this.options.auth,
-      authToken: this.options.authToken,
+      authToken: this.staticTokenCleared ? undefined : this.options.authToken,
       authParam: this.options.authParam,
       ...this.authTransportOptions(),
       serialize: this.options.serialize,
