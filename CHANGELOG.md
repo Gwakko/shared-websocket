@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`idempotencyField`** — stamps every `send()` with a unique envelope id that stays
+  constant across outbox retries and leader handovers, so servers can de-duplicate
+  at-least-once deliveries. A value in `extras` overrides it.
 - **`ws.stats`** — read-only counters (frames sent/received/dropped, reconnects,
   pending outbox, last message time, role/state) for debug panels and health checks.
 - **`sendLimits` guard for `send()`.** `maxMessageSize` (bytes) and `maxRate`

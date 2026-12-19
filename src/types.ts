@@ -236,6 +236,14 @@ export interface SharedWebSocketOptions<TEvents extends EventMap = EventMap> {
    * `SendLimitError` (nothing is sent). Does not apply to request()/stream().
    */
   sendLimits?: SendLimits;
+  /**
+   * Name of an envelope field to stamp every `send()` with a unique id
+   * (e.g. `'messageId'`). The id is fixed when `send()` is called and travels
+   * with the frame through outbox retries and leader handovers, so the server
+   * can de-duplicate the at-least-once re-deliveries. A value passed in
+   * `extras` under the same name wins.
+   */
+  idempotencyField?: string;
   /** Called when an incoming frame is dropped by a `validate()` rule. */
   onInvalid?: (event: string, data: unknown) => void;
   /**

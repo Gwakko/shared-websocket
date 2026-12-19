@@ -738,7 +738,13 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
     const eventSerializer = this.serializers.get(event);
     const serializedData = eventSerializer ? eventSerializer(data) : data;
 
-    this.dispatch('event', { event, data: serializedData, extras });
+    this.dispatch('event', { event, data: serializedData, extras: this.withIdempotencyKey(extras) });
+  }
+
+  private withIdempotencyKey(extras: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+    const field = this.options.idempotencyField;
+    if (!field || (extras && field in extras)) return extras;
+    return { ...extras, [field]: generateId() };
   }
 
   private assertExtrasReserved(extras: Record<string, unknown> | undefined): void {

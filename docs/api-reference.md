@@ -310,3 +310,17 @@ A cheap read-only snapshot for debug panels and health checks. Frame counters
 and `reconnects` describe the socket **this tab owns as leader** (they stay at
 their values when the tab is demoted and a follower reports zeros); `pendingOutbox`
 is this tab's follower sends still awaiting delivery.
+
+## idempotencyField: de-duplicating retried sends
+
+```ts
+const ws = new SharedWebSocket(url, { idempotencyField: 'messageId' });
+ws.send('order.create', order); // → { event, data, messageId: '<unique>' }
+```
+
+Delivery from follower tabs is at-least-once (the outbox replays frames after a
+reconnect or leader handover). With `idempotencyField` set, `send()` stamps each
+call with a unique id **once**, before buffering, so every re-delivery of that
+message carries the same id and the server can discard repeats. Pass your own
+value in `extras` (same field name) to use a business key instead. The server
+must actually perform the de-duplication.
