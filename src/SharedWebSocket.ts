@@ -12,7 +12,7 @@ import { SubscriptionRegistry } from './SubscriptionRegistry';
 import { AuthManager } from './AuthManager';
 import { PushManager, type PushConfig } from './PushManager';
 import { BUS, LIFECYCLE, WS_DEFAULTS, MESSAGE_BUS_CHANNEL, syncEventKey } from './constants';
-import type { SharedWebSocketOptions, TabRole, Unsubscribe, EventHandler, Channel, EventProtocol, EventMap, Logger, Middleware, FrameKind, FramePayload, ChannelAckResult } from './types';
+import type { SharedWebSocketOptions, TabRole, Unsubscribe, EventHandler, Channel, EventProtocol, EventMap, Logger, Middleware, FrameKind, FramePayload, ChannelAckResult, StreamOptions } from './types';
 
 const DEFAULT_PROTOCOL: EventProtocol = {
   eventField: 'event',
@@ -576,10 +576,10 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
   }
 
   /** Async generator for consuming events. Type-safe with EventMap. */
-  stream<K extends string & keyof TEvents>(event: K, signal?: AbortSignal): AsyncGenerator<TEvents[K]>;
-  stream(event: string, signal?: AbortSignal): AsyncGenerator<unknown>;
-  stream(event: string, signal?: AbortSignal): AsyncGenerator<unknown> {
-    return this.subs.stream(event, signal);
+  stream<K extends string & keyof TEvents>(event: K, signal?: AbortSignal, options?: StreamOptions): AsyncGenerator<TEvents[K]>;
+  stream(event: string, signal?: AbortSignal, options?: StreamOptions): AsyncGenerator<unknown>;
+  stream(event: string, signal?: AbortSignal, options?: StreamOptions): AsyncGenerator<unknown> {
+    return this.subs.stream(event, signal, options);
   }
 
   /**
@@ -816,8 +816,8 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
         const serializedData = eventSerializer ? eventSerializer(data) : data;
         self.dispatch('event', { event, data: serializedData, channel: name });
       },
-      stream(event: string, signal?: AbortSignal): AsyncGenerator<unknown> {
-        return self.subs.stream(key(event), signal);
+      stream(event: string, signal?: AbortSignal, options?: StreamOptions): AsyncGenerator<unknown> {
+        return self.subs.stream(key(event), signal, options);
       },
       leave(): void {
         if (left) return;

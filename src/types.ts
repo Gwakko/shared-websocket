@@ -345,6 +345,22 @@ export interface Channel {
   on(event: string, handler: EventHandler): Unsubscribe;
   once(event: string, handler: EventHandler): Unsubscribe;
   send(event: string, data: unknown): void;
-  stream(event: string, signal?: AbortSignal): AsyncGenerator<unknown>;
+  stream(event: string, signal?: AbortSignal, options?: StreamOptions): AsyncGenerator<unknown>;
   leave(): void;
+}
+
+/** Options for `stream()` — back-pressure for slow consumers. */
+export interface StreamOptions {
+  /**
+   * Maximum number of events buffered while the consumer is busy. Must be a
+   * positive integer. Default: unbounded (no events are ever dropped).
+   * When the buffer is full, `overflow` decides which event is discarded.
+   */
+  maxQueue?: number;
+  /**
+   * What to discard when the buffer is full (only with `maxQueue`):
+   * - `'drop-oldest'` (default) — keep the freshest events (live data: prices, presence)
+   * - `'drop-newest'` — keep the earliest events (ordered work where the head matters)
+   */
+  overflow?: 'drop-oldest' | 'drop-newest';
 }

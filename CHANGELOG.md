@@ -4,6 +4,16 @@ All notable changes to `@gwakko/shared-websocket` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **`stream(event, signal?, options?)` back-pressure.** New `options.maxQueue`
+  (positive integer, default unbounded) caps the buffer of a slow consumer, and
+  `options.overflow` (`'drop-oldest'` default | `'drop-newest'`) picks which event
+  is discarded when it is full. Also on `Channel.stream()`. Invalid options throw
+  `RangeError` at call time. New exported type `StreamOptions`.
+
 ## [0.18.0] - 2026-12-19
 
 ### Upgrade notes

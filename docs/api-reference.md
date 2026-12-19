@@ -22,7 +22,7 @@ Complete reference for all methods, options, hooks, and composables.
 | `on(event, handler)` | Subscribe to server events (all tabs) |
 | `once(event, handler)` | Subscribe once |
 | `off(event, handler?)` | Unsubscribe |
-| `stream(event, signal?)` | AsyncGenerator for consuming events |
+| `stream(event, signal?, options?)` | AsyncGenerator for consuming events. `options.maxQueue` / `options.overflow` bound the buffer for slow consumers |
 | `send(event, data)` | Send to server (routed through leader) |
 | `request(event, data, timeout?)` | Request/response via server |
 | `sync(key, value)` | Sync state across tabs (no server) |

@@ -33,4 +33,5 @@ export type {
   FrameKind,
   FramePayload,
   ChannelAckResult,
+  StreamOptions,
 } from './types';

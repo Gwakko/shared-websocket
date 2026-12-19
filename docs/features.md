@@ -957,6 +957,32 @@ await withSocket(url, async ({ ws, signal }) => {
 > to enqueue values that nothing reads. The signal is what tells
 > `stream()` to unsubscribe and exit the loop.
 
+### Back-pressure — `maxQueue`
+
+By default `stream()` buffers every event until the consumer reads it. If the
+loop body is slower than the producer (a render per tick, an awaited fetch), that
+queue grows without bound. Cap it with the third argument:
+
+```typescript
+// Live data: only the latest 50 ticks matter — discard the oldest when behind
+for await (const tick of ws.stream('trading.tick', signal, { maxQueue: 50 })) {
+  await render(tick);
+}
+
+// Ordered work: keep the earliest events, discard new arrivals while behind
+for await (const job of ws.stream('jobs', signal, { maxQueue: 100, overflow: 'drop-newest' })) {
+  await process(job);
+}
+```
+
+| Option | Default | Meaning |
+|--------|---------|---------|
+| `maxQueue` | unbounded | Max buffered events; positive integer, otherwise `RangeError` is thrown immediately |
+| `overflow` | `'drop-oldest'` | `'drop-oldest'` keeps the freshest events, `'drop-newest'` keeps the earliest |
+
+Dropped events are discarded silently — use a cap only for streams where losing
+intermediate events is acceptable. `Channel.stream()` accepts the same options.
+
 ```tsx
 // React — ❌ leaks on unmount: nothing aborts the stream
 useEffect(() => {

@@ -1,6 +1,6 @@
 import { callAll } from './utils/safe';
 import './utils/disposable';
-import type { EventHandler, Unsubscribe } from './types';
+import type { EventHandler, StreamOptions, Unsubscribe } from './types';
 
 export class SubscriptionManager implements Disposable {
   private handlers = new Map<string, Set<EventHandler>>();
@@ -54,7 +54,28 @@ export class SubscriptionManager implements Disposable {
     return this.lastMessages.get(event);
   }
 
-  async *stream(event: string, signal?: AbortSignal): AsyncGenerator<unknown> {
+  /**
+   * Async iterator over an event. Validates `options` eagerly (at call time,
+   * not on the first `next()`), then delegates to the lazy generator.
+   */
+  stream(event: string, signal?: AbortSignal, options?: StreamOptions): AsyncGenerator<unknown> {
+    const maxQueue = options?.maxQueue;
+    if (maxQueue !== undefined && (!Number.isInteger(maxQueue) || maxQueue < 1)) {
+      throw new RangeError(`stream: maxQueue must be a positive integer, got ${String(maxQueue)}`);
+    }
+    const overflow = options?.overflow ?? 'drop-oldest';
+    if (overflow !== 'drop-oldest' && overflow !== 'drop-newest') {
+      throw new RangeError(`stream: overflow must be 'drop-oldest' or 'drop-newest', got ${String(overflow)}`);
+    }
+    return this.streamImpl(event, signal, maxQueue ?? Infinity, overflow);
+  }
+
+  private async *streamImpl(
+    event: string,
+    signal: AbortSignal | undefined,
+    maxQueue: number,
+    overflow: 'drop-oldest' | 'drop-newest',
+  ): AsyncGenerator<unknown> {
     // Already aborted: nothing to wait for (the 'abort' event would never fire
     // again, so the loop below would block forever).
     if (signal?.aborted) return;
@@ -63,6 +84,10 @@ export class SubscriptionManager implements Disposable {
     let done = false;
 
     const unsub = this.on(event, (data) => {
+      if (queue.length >= maxQueue) {
+        if (overflow === 'drop-newest') return; // consumer is behind: discard the incoming event
+        queue.shift(); // drop-oldest: make room for the fresh one
+      }
       queue.push(data);
       resolve?.();
     });

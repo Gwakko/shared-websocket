@@ -33,4 +33,63 @@ describe('SubscriptionManager', () => {
     expect(subs.getLastMessage('evt:4999')).toEqual({ i: 4999 });
     expect(subs.getLastMessage('evt:0')).toBeUndefined();
   });
+  describe('stream() maxQueue', () => {
+    /** Start consuming, let the generator subscribe, then emit while the consumer is parked. */
+    async function collect(subs: SubscriptionManager, options: Parameters<SubscriptionManager['stream']>[2], emit: number[]) {
+      const ac = new AbortController();
+      const it = subs.stream('e', ac.signal, options);
+      const first = it.next(); // subscribes; parks waiting for data
+      await Promise.resolve();
+      // Emit a burst synchronously: the consumer cannot run in between.
+      for (const n of emit) subs.emit('e', n);
+      const got: unknown[] = [(await first).value];
+      for (let i = 1; i < Math.min(emit.length, (options?.maxQueue ?? Infinity)) + 0; i++) got.push((await it.next()).value);
+      ac.abort();
+      await it.return(undefined);
+      return got;
+    }
+
+    it('drop-oldest (default) keeps the freshest events', async () => {
+      const subs = new SubscriptionManager();
+      // First emit wakes the parked consumer but it hasn't run yet, so the queue
+      // holds [1..5] capped at 3 → [3,4,5].
+      expect(await collect(subs, { maxQueue: 3 }, [1, 2, 3, 4, 5])).toEqual([3, 4, 5]);
+    });
+
+    it('drop-newest keeps the earliest events', async () => {
+      const subs = new SubscriptionManager();
+      expect(await collect(subs, { maxQueue: 3, overflow: 'drop-newest' }, [1, 2, 3, 4, 5])).toEqual([1, 2, 3]);
+    });
+
+    it('unbounded by default: nothing is dropped', async () => {
+      const subs = new SubscriptionManager();
+      const burst = Array.from({ length: 50 }, (_, i) => i);
+      const ac = new AbortController();
+      const it = subs.stream('e', ac.signal);
+      const first = it.next();
+      await Promise.resolve();
+      for (const n of burst) subs.emit('e', n);
+      const got = [(await first).value];
+      for (let i = 1; i < burst.length; i++) got.push((await it.next()).value);
+      ac.abort();
+      expect(got).toEqual(burst);
+    });
+
+    it('rejects invalid options eagerly (at call time)', () => {
+      const subs = new SubscriptionManager();
+      for (const maxQueue of [0, -1, 1.5, NaN]) {
+        expect(() => subs.stream('e', undefined, { maxQueue })).toThrow(RangeError);
+      }
+      // @ts-expect-error invalid overflow value
+      expect(() => subs.stream('e', undefined, { maxQueue: 1, overflow: 'nope' })).toThrow(RangeError);
+    });
+
+    it('is reachable through SharedWebSocket.stream and Channel.stream', async () => {
+      const { SharedWebSocket } = await import('../src/SharedWebSocket');
+      const ws = new SharedWebSocket('wss://x', { electionTimeout: 50 });
+      expect(() => ws.stream('e', undefined, { maxQueue: 0 })).toThrow(RangeError);
+      expect(() => ws.channel('c').stream('e', undefined, { maxQueue: 0 })).toThrow(RangeError);
+      ws.disconnect();
+    });
+  });
 });
