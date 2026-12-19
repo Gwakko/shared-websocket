@@ -4,6 +4,25 @@ All notable changes to `@gwakko/shared-websocket` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **`authTransport`: keep the connect token out of the URL.** New option
+  `authTransport: 'query' | 'subprotocol' | 'first-message'` (default `'query'`,
+  unchanged behaviour). `'subprotocol'` sends `bearer.<token>` (prefix via
+  `authSubprotocolPrefix`) in `Sec-WebSocket-Protocol`; `'first-message'` opens a
+  token-free URL and sends the `auth-login` frame — built through your
+  `frameBuilder` and outgoing middleware — as the very first message, before any
+  buffered frame. Works on the main thread and in Worker mode (the worker
+  protocol's `connect` / `url` / `reconnect` messages now also carry `protocols`
+  and `firstMessage`; the built-in worker, the inline worker and the template
+  are updated — re-copy the template if you use it). `auth()` is re-resolved on
+  every reconnect in all transports. A token that can't be carried by the chosen
+  transport (or an auth frame dropped by middleware) fails closed with the
+  `failed` state and a token-free `debug` log. See *Auth transport* in
+  `docs/api-reference.md` for the server-side requirements.
+
 ## [0.19.1] - 2026-12-19
 
 ### Fixed

@@ -12,7 +12,26 @@ import { MockWebSocket } from './mocks/websocket';
 const SOURCES: Array<[string, string]> = [
   ['built-in socket.worker.ts', 'src/worker/socket.worker.ts'],
   ['socket.worker.template.txt', 'src/worker/socket.worker.template.txt'],
+  // The worker WorkerSocket inlines as a Blob when no workerUrl is given.
+  ['inline blob worker (WorkerSocket)', 'blob:inline'],
 ];
+
+/** Capture the JS that WorkerSocket would hand to `new Worker(blobUrl)`. */
+async function inlineBlobSource(): Promise<string> {
+  let blob: Blob | undefined;
+  const FakeWorker = class { onmessage = null; postMessage() {} terminate() {} };
+  vi.stubGlobal('Worker', FakeWorker);
+  const orig = URL.createObjectURL;
+  URL.createObjectURL = ((b: Blob) => { blob = b; return 'blob:fake'; }) as typeof URL.createObjectURL;
+  try {
+    const { WorkerSocket } = await import('../src/WorkerSocket');
+    await new WorkerSocket('wss://x').connect();
+  } finally {
+    URL.createObjectURL = orig;
+    vi.unstubAllGlobals();
+  }
+  return blob!.text();
+}
 
 interface Scope {
   posted: Array<Record<string, unknown>>;
@@ -21,11 +40,12 @@ interface Scope {
   urlRequests(): number;
 }
 
-function load(path: string): Scope {
-  const source = readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
-  const { outputText: code } = ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-  });
+async function load(path: string): Promise<Scope> {
+  const code = path === 'blob:inline'
+    ? await inlineBlobSource()
+    : ts.transpileModule(readFileSync(new URL(`../${path}`, import.meta.url), 'utf8'), {
+        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+      }).outputText;
   const posted: Array<Record<string, unknown>> = [];
   const self: { postMessage(m: Record<string, unknown>): void; onmessage: ((ev: { data: unknown }) => void) | null } = {
     postMessage: (m) => { posted.push(m); },
@@ -53,7 +73,7 @@ describe.each(SOURCES)('worker protocol — %s', (_name, path) => {
   };
 
   it('with refreshUrl: asks for a fresh URL before reconnecting and uses the reply', async () => {
-    const w = load(path);
+    const w = await load(path);
     connect(w, { refreshUrl: true });
     const before = MockWebSocket.instances.length;
 
@@ -68,7 +88,7 @@ describe.each(SOURCES)('worker protocol — %s', (_name, path) => {
   });
 
   it('without refreshUrl: reconnects directly with the original URL (no url-request)', async () => {
-    const w = load(path);
+    const w = await load(path);
     connect(w);
     MockWebSocket.last().serverClose(1006);
     await vi.advanceTimersByTimeAsync(2000);
@@ -78,7 +98,7 @@ describe.each(SOURCES)('worker protocol — %s', (_name, path) => {
   });
 
   it('url-failed gives up (state failed) instead of reconnecting', async () => {
-    const w = load(path);
+    const w = await load(path);
     connect(w, { refreshUrl: true });
     MockWebSocket.last().serverClose(1006);
     await vi.advanceTimersByTimeAsync(2000);
@@ -88,8 +108,8 @@ describe.each(SOURCES)('worker protocol — %s', (_name, path) => {
     expect(MockWebSocket.instances.length).toBe(1);
   });
 
-  it('reconnect with a url swaps to it immediately', () => {
-    const w = load(path);
+  it('reconnect with a url swaps to it immediately', async () => {
+    const w = await load(path);
     connect(w, { refreshUrl: true });
     w.send({ type: 'reconnect', url: 'wss://x/?token=fresh' });
     expect(MockWebSocket.instances.length).toBe(2);
@@ -97,7 +117,7 @@ describe.each(SOURCES)('worker protocol — %s', (_name, path) => {
   });
 
   it('a stale url reply after a manual reconnect is ignored', async () => {
-    const w = load(path);
+    const w = await load(path);
     connect(w, { refreshUrl: true });
     MockWebSocket.last().serverClose(1006);
     await vi.advanceTimersByTimeAsync(2000); // url-request outstanding
@@ -109,7 +129,7 @@ describe.each(SOURCES)('worker protocol — %s', (_name, path) => {
   });
 
   it('an auth-failure close code stops reconnecting (state failed)', async () => {
-    const w = load(path);
+    const w = await load(path);
     connect(w, { authFailureCloseCodes: [1008] });
     MockWebSocket.last().serverClose(1008);
     await vi.advanceTimersByTimeAsync(60_000);
@@ -118,9 +138,43 @@ describe.each(SOURCES)('worker protocol — %s', (_name, path) => {
   });
 
   it('honours pingPayload on heartbeat', async () => {
-    const w = load(path);
+    const w = await load(path);
     connect(w, { heartbeatInterval: 1000, pingPayload: { type: 'hello' } });
     await vi.advanceTimersByTimeAsync(1000);
     expect(MockWebSocket.last().sent.map((s) => JSON.parse(s as string))).toContainEqual({ type: 'hello' });
+  });
+  it('first-message: the auth frame is the first thing sent on open, before buffered frames', async () => {
+    const w = await load(path);
+    w.send({ type: 'connect', url: 'wss://x/', protocols: [], firstMessage: { login: 'tok1' } });
+    w.send({ type: 'send', data: { early: true } }); // buffered while connecting
+    MockWebSocket.last().open();
+    expect(MockWebSocket.last().sent.map((x) => JSON.parse(x as string))).toEqual([{ login: 'tok1' }, { early: true }]);
+  });
+
+  it('first-message: url reply refreshes the auth frame; a plain reconnect with a url clears it', async () => {
+    const w = await load(path);
+    w.send({ type: 'connect', url: 'wss://x/', protocols: [], firstMessage: { login: 'tok1' }, refreshUrl: true });
+    MockWebSocket.last().open();
+    MockWebSocket.last().serverClose(1006);
+    await vi.advanceTimersByTimeAsync(2000);
+    w.send({ type: 'url', url: 'wss://x/', protocols: [], firstMessage: { login: 'tok2' } });
+    MockWebSocket.last().open();
+    expect(MockWebSocket.last().sent.map((x) => JSON.parse(x as string))[0]).toEqual({ login: 'tok2' });
+
+    // Manual reconnect to a token-less config must not resend a stale frame.
+    w.send({ type: 'reconnect', url: 'wss://x/', protocols: [] });
+    MockWebSocket.last().open();
+    expect(MockWebSocket.last().sent).toEqual([]);
+  });
+
+  it('subprotocol: protocols from url / reconnect replies are used for the next socket', async () => {
+    const w = await load(path);
+    w.send({ type: 'connect', url: 'wss://x/', protocols: ['chat', 'bearer.old'], refreshUrl: true });
+    MockWebSocket.last().serverClose(1006);
+    await vi.advanceTimersByTimeAsync(2000);
+    w.send({ type: 'url', url: 'wss://x/', protocols: ['chat', 'bearer.new'] });
+    expect(MockWebSocket.last().protocols).toEqual(['chat', 'bearer.new']);
+    w.send({ type: 'reconnect', url: 'wss://x/', protocols: ['chat', 'bearer.newer'] });
+    expect(MockWebSocket.last().protocols).toEqual(['chat', 'bearer.newer']);
   });
 });

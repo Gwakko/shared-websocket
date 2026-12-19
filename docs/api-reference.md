@@ -56,7 +56,9 @@ Callback receives `{ ws, signal }` — destructure what you need. Signal aborts 
 | `sendBuffer` | `number` | `100` | Max buffered messages during reconnect |
 | `auth` | `() => string` | — | Token provider callback (called on each connect) |
 | `authToken` | `string` | — | Static token (alternative to `auth` callback) |
-| `authParam` | `string` | `"token"` | Query parameter name for token |
+| `authParam` | `string` | `"token"` | Query parameter name for token (`authTransport: 'query'`) |
+| `authTransport` | `'query' \| 'subprotocol' \| 'first-message'` | `'query'` | How the token reaches the server — see [Auth transport](#auth-transport) |
+| `authSubprotocolPrefix` | `string` | `"bearer."` | Prefix of the `Sec-WebSocket-Protocol` value (`authTransport: 'subprotocol'`) |
 | **`useWorker`** | **`boolean`** | **`false`** | **Run WebSocket in Web Worker** |
 | `workerUrl` | `string \| URL` | — | Custom worker URL (if useWorker) |
 | `electionTimeout` | `number` | `200` | Leader election timeout (ms) |
@@ -101,6 +103,44 @@ Three ways to pass a token. Token is appended as a query parameter (default `?to
 
 Priority: `auth` callback > `authToken` static > no token.
 Default parameter name: `"token"`. Override with `authParam`.
+
+### Auth transport
+
+By default the token is a query parameter, and URLs are routinely written to
+proxy, load-balancer and server access logs. `authTransport` moves it elsewhere:
+
+| `authTransport` | Token travels in | Server must |
+|-----------------|------------------|-------------|
+| `'query'` (default) | `?token=…` in the URL | read the query parameter |
+| `'subprotocol'` | an extra `Sec-WebSocket-Protocol` value: `bearer.<token>` (change with `authSubprotocolPrefix`) | read the offered protocols **and echo exactly one back** — otherwise the browser aborts the handshake |
+| `'first-message'` | the first frame on the open socket (the same `auth-login` frame `authenticate()` sends, built via `frameBuilder` + outgoing middleware) | accept the connection unauthenticated and require that frame within a short deadline |
+
+```typescript
+// Token never appears in the URL
+new SharedWebSocket(url, { auth: () => getToken(), authTransport: 'first-message' });
+
+// Subprotocol — a JWT / base64url token is valid as-is
+new SharedWebSocket(url, { auth: () => getToken(), authTransport: 'subprotocol', protocols: ['chat'] });
+// → new WebSocket(url, ['chat', 'bearer.<token>'])
+```
+
+```typescript
+// Server side (Node `ws`) for 'subprotocol': pick the real protocol, never the bearer one
+const wss = new WebSocketServer({
+  handleProtocols: (protocols) => [...protocols].find((p) => !p.startsWith('bearer.')) ?? false,
+});
+wss.on('connection', (socket, req) => {
+  const bearer = req.headers['sec-websocket-protocol']?.split(/,\s*/).find((p) => p.startsWith('bearer.'));
+  const token = bearer?.slice('bearer.'.length);
+  // verify token …
+});
+```
+
+Notes:
+- The token is re-resolved (`auth()` is called again) on **every** reconnect, in all three transports, in both main-thread and Worker mode.
+- `'subprotocol'` only accepts RFC 7230 token characters (letters, digits and ``!#$%&'*+-.^_`|~``). A token that contains anything else (spaces, commas, `=` padding …) fails the connection as an auth failure (`failed` state, `debug` log) instead of silently sending a broken handshake — base64url-encode it or use `'first-message'`.
+- With `'first-message'`, if your `frameBuilder` / middleware drops the `auth-login` frame the connection fails closed rather than connecting unauthenticated.
+- The token is still visible to your own JavaScript and to the `Sec-WebSocket-Protocol` header (subprotocol), so treat that header as sensitive in logs too. `'first-message'` keeps it out of the handshake entirely.
 
 URL with existing query parameters is safe — token is appended without breaking anything (uses `URL` + `searchParams.set()`):
 ```typescript

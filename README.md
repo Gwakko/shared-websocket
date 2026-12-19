@@ -270,6 +270,7 @@ Incoming: WebSocket.onmessage
 | `auth` | `() => string` | — | Token callback (each connect) |
 | `authToken` | `string` | — | Static token |
 | `authParam` | `string` | `"token"` | URL query param name |
+| `authTransport` | `string` | `"query"` | `"query"` \| `"subprotocol"` \| `"first-message"` — keep the token out of the URL ([details](docs/api-reference.md#auth-transport)) |
 | `useWorker` | `boolean` | `false` | WebSocket in Web Worker |
 | `workerUrl` | `string \| URL` | — | Custom worker file |
 | `serialize` | `(data) => string \| ArrayBuffer` | `JSON.stringify` | Global serializer |

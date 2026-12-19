@@ -140,8 +140,27 @@ export interface SharedWebSocketOptions<TEvents extends EventMap = EventMap> {
   auth?: () => string | Promise<string>;
   /** Static auth token (alternative to auth callback). */
   authToken?: string;
-  /** Query parameter name for the token (default: "token"). */
+  /** Query parameter name for the token (default: "token"). Used by `authTransport: 'query'`. */
   authParam?: string;
+  /**
+   * How the `auth` / `authToken` token reaches the server at connect time
+   * (default `'query'`, unchanged from earlier versions):
+   *
+   * - `'query'` — `?token=…` in the URL. Simple, but URLs are commonly written to
+   *   proxy / load-balancer / server access logs.
+   * - `'subprotocol'` — sent as an extra `Sec-WebSocket-Protocol` value
+   *   (`authSubprotocolPrefix` + token). Keeps it out of the URL; the server must
+   *   read it from the header and echo ONE offered subprotocol in its response,
+   *   otherwise the browser aborts the handshake. The token must consist of RFC 7230
+   *   token characters (a JWT / base64url string is fine).
+   * - `'first-message'` — the URL carries no token; the first frame on the open
+   *   socket is the `auth-login` frame (built through `frameBuilder` and outgoing
+   *   middleware, so it matches your wire format). Safest for logs; your server
+   *   must keep the socket unauthenticated until that frame arrives.
+   */
+  authTransport?: 'query' | 'subprotocol' | 'first-message';
+  /** Prefix for the subprotocol value with `authTransport: 'subprotocol'` (default: `"bearer."`). */
+  authSubprotocolPrefix?: string;
   /**
    * Optional. Periodic token refresh — runs on the leader tab only on a
    * self-scheduling timer. When it fires and the connection is currently

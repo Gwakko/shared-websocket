@@ -954,6 +954,20 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
     this.outbox.route(kind, payload);
   }
 
+  /** authTransport wiring shared by both socket kinds. */
+  private authTransportOptions() {
+    return {
+      authTransport: this.options.authTransport,
+      authSubprotocolPrefix: this.options.authSubprotocolPrefix,
+      // first-message: build the auth frame through frameBuilder + outgoing
+      // middleware so it matches the app's wire format (null = dropped).
+      buildAuthFrame: (token: string) => this.framePipeline.buildOutgoing('auth-login', { data: token }),
+      // Never include the token: the error is either the user's own auth() error
+      // or one of our transport errors, which are token-free by construction.
+      onAuthError: (err: unknown) => this.log.warn('[SharedWS] connect-time auth failed:', err instanceof Error ? err.message : '(non-Error thrown)'),
+    };
+  }
+
   private createSocket(): SocketAdapter {
     const socketOptions = {
       protocols: this.options.protocols,
@@ -975,6 +989,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
         auth: this.options.auth,
         authToken: this.options.authToken,
         authParam: this.options.authParam,
+        ...this.authTransportOptions(),
       });
     }
 
@@ -984,6 +999,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
       auth: this.options.auth,
       authToken: this.options.authToken,
       authParam: this.options.authParam,
+      ...this.authTransportOptions(),
       serialize: this.options.serialize,
       deserialize: this.options.deserialize,
     });

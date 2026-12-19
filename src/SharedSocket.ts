@@ -2,6 +2,7 @@ import { callAll } from './utils/safe';
 import './utils/disposable';
 import { backoff } from './utils/backoff';
 import { SOCKET_DEFAULTS } from './constants';
+import { applyAuthTransport, DEFAULT_SUBPROTOCOL_PREFIX, type AuthTransport, type ConnectParams } from './utils/authTransport';
 import type { SocketState, Unsubscribe, EventHandler } from './types';
 
 interface SharedSocketOptions {
@@ -25,6 +26,14 @@ interface SharedSocketOptions {
   auth?: () => string | Promise<string>;
   authToken?: string;
   authParam?: string;
+  /** How the token reaches the server (default 'query'). See SharedWebSocketOptions.authTransport. */
+  authTransport?: AuthTransport;
+  /** Subprotocol value prefix for authTransport 'subprotocol' (default 'bearer.'). */
+  authSubprotocolPrefix?: string;
+  /** Builds the wire auth frame for authTransport 'first-message'; `null` = dropped. */
+  buildAuthFrame?: (token: string) => unknown;
+  /** Receives connect-time auth failures (never contains the token). */
+  onAuthError?: (err: unknown) => void;
   /** Heartbeat payload (default: { type: "ping" }). */
   pingPayload?: unknown;
   /** Custom serializer (default: JSON.stringify). */
@@ -52,12 +61,16 @@ export class SharedSocket implements Disposable {
   /** Persisted across attempts so the delay actually grows; reset on open/manual reconnect. */
   private backoffGen: Generator<number> | null = null;
 
-  private readonly opts: Required<Omit<SharedSocketOptions, 'auth' | 'authToken' | 'authParam' | 'pingPayload' | 'serialize' | 'deserialize' | 'authFailureCloseCodes' | 'heartbeatTimeout'>> & {
+  private readonly opts: Required<Omit<SharedSocketOptions, 'auth' | 'authToken' | 'authParam' | 'authTransport' | 'authSubprotocolPrefix' | 'buildAuthFrame' | 'onAuthError' | 'pingPayload' | 'serialize' | 'deserialize' | 'authFailureCloseCodes' | 'heartbeatTimeout'>> & {
     authFailureCloseCodes: ReadonlySet<number>;
     heartbeatTimeout: number;
     auth?: () => string | Promise<string>;
     authToken?: string;
     authParam: string;
+    authTransport: AuthTransport;
+    authSubprotocolPrefix: string;
+    buildAuthFrame?: (token: string) => unknown;
+    onAuthError?: (err: unknown) => void;
     pingPayload: unknown;
     serialize: (data: unknown) => string | ArrayBuffer | Blob;
     deserialize: (raw: string | ArrayBuffer) => unknown;
@@ -79,6 +92,10 @@ export class SharedSocket implements Disposable {
       auth: options.auth,
       authToken: options.authToken,
       authParam: options.authParam ?? 'token',
+      authTransport: options.authTransport ?? 'query',
+      authSubprotocolPrefix: options.authSubprotocolPrefix ?? DEFAULT_SUBPROTOCOL_PREFIX,
+      buildAuthFrame: options.buildAuthFrame,
+      onAuthError: options.onAuthError,
       pingPayload: options.pingPayload ?? { type: 'ping' },
       serialize: options.serialize ?? ((data: unknown) => JSON.stringify(data)),
       deserialize: options.deserialize ?? ((raw: string | ArrayBuffer) => {
@@ -99,22 +116,28 @@ export class SharedSocket implements Disposable {
     const gen = ++this.connectGen;
     this.setState('connecting');
 
-    let connectUrl: string;
+    let params: ConnectParams;
     try {
-      connectUrl = await this.buildUrl();
-    } catch {
-      // auth() threw or returned no token — pause reconnect until user
-      // provides fresh creds via ws.authenticate(token) or ws.reconnect().
+      params = await this.resolveConnectParams();
+    } catch (err) {
+      // auth() threw / returned no token, or the token can't be carried by the
+      // chosen transport — pause reconnect until the user provides fresh creds
+      // via ws.authenticate(token) or ws.reconnect().
       if (this.disposed || gen !== this.connectGen) return;
+      this.opts.onAuthError?.(err);
       this.setState('failed');
       return;
     }
     // auth() is async: we may have been disposed or superseded by a newer
     // connect()/reconnect() meanwhile. Opening a socket now would leak it.
     if (this.disposed || gen !== this.connectGen) return;
-    this.ws = new WebSocket(connectUrl, this.opts.protocols);
+    const firstMessage = params.firstMessage;
+    this.ws = new WebSocket(params.url, params.protocols);
 
     this.ws.onopen = () => {
+      // first-message auth goes out before ANYTHING else (state listeners and
+      // the buffer flush below can enqueue frames); the socket is FIFO.
+      if (firstMessage !== undefined) this.ws?.send(this.opts.serialize(firstMessage));
       this.reconnectAttempts = 0;
       this.backoffGen = null;
       this.lastInboundAt = Date.now();
@@ -281,7 +304,7 @@ export class SharedSocket implements Disposable {
     }
   }
 
-  private async buildUrl(): Promise<string> {
+  private async resolveConnectParams(): Promise<ConnectParams> {
     // Resolve token: callback > static > none
     let token: string | undefined;
     if (this.opts.auth) {
@@ -297,15 +320,15 @@ export class SharedSocket implements Disposable {
       token = this.opts.authToken;
     }
 
-    if (!token) return this.url;
-
-    // WebSocket URLs (ws://, wss://) are not fully supported by URL API.
-    // Convert to http(s) for parsing, then back to ws(s).
-    const httpUrl = this.url.replace(/^ws(s?):\/\//, 'http$1://');
-    const parsed = new URL(httpUrl);
-    parsed.searchParams.set(this.opts.authParam, token);
-
-    return parsed.toString().replace(/^http(s?):\/\//, 'ws$1://');
+    return applyAuthTransport({
+      url: this.url,
+      protocols: this.opts.protocols,
+      token,
+      transport: this.opts.authTransport,
+      authParam: this.opts.authParam,
+      subprotocolPrefix: this.opts.authSubprotocolPrefix,
+      buildAuthFrame: this.opts.buildAuthFrame,
+    });
   }
 
   private setState(state: SocketState): void {

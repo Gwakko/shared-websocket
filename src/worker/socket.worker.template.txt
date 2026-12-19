@@ -84,6 +84,8 @@ interface WorkerCommand {
   pingPayload?: unknown;
   /** connect: ask the main thread for a fresh URL (token) before each automatic reconnect. */
   refreshUrl?: boolean;
+  /** connect/reconnect/url: frame to send first on open (authTransport 'first-message'). */
+  firstMessage?: unknown;
 }
 
 let ws: WebSocket | null = null;
@@ -110,6 +112,17 @@ let reconnectAttempts = 0;
 // arriving after a manual reconnect / disconnect superseded the request.
 let refreshUrl = false;
 let awaitingUrl = false;
+// authTransport 'first-message': sent before anything else on every (re)connect.
+// Run it through YOUR serialize() so it matches the rest of your wire format.
+let firstMessage: unknown = undefined;
+
+/** Apply connection params from connect / reconnect / url (all carry the same fields). */
+function applyParams(cmd: WorkerCommand) {
+  if (!cmd.url) return; // legacy/param-less command: keep what we have
+  currentUrl = cmd.url;
+  if (cmd.protocols) currentProtocols = cmd.protocols;
+  firstMessage = cmd.firstMessage; // undefined clears a stale auth frame
+}
 
 function setState(s: SocketState) {
   state = s;
@@ -132,6 +145,8 @@ function connect() {
   }
 
   ws.onopen = () => {
+    // Auth frame first — the socket is FIFO, so nothing can overtake it.
+    if (firstMessage !== undefined && ws) ws.send(serialize(firstMessage));
     setState('connected');
     backoffDelay = 1000;
     reconnectAttempts = 0;
@@ -284,20 +299,21 @@ self.onmessage = (ev: MessageEvent<WorkerCommand>) => {
       if (cmd.bufferSize) maxBuffer = cmd.bufferSize;
       if (cmd.pingPayload !== undefined) pingPayload = cmd.pingPayload;
       refreshUrl = cmd.refreshUrl === true;
+      firstMessage = cmd.firstMessage;
       connect();
       break;
     case 'send':
       send(cmd.data);
       break;
     case 'reconnect':
-      if (cmd.url) currentUrl = cmd.url; // main re-resolved auth() for us
+      applyParams(cmd); // main re-resolved auth() for us
       manualReconnect();
       break;
     case 'url':
       // Reply to `url-request`; ignore if superseded (manual reconnect/disconnect).
       if (awaitingUrl && !disposed && cmd.url) {
         awaitingUrl = false;
-        currentUrl = cmd.url;
+        applyParams(cmd);
         connect();
       }
       break;

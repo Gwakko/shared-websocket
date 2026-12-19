@@ -48,21 +48,33 @@ export class FramePipeline {
     this.middleware.push(fn);
   }
 
-  /** Build, run middleware, and write to the socket. No-op without a socket. */
-  transmit(kind: FrameKind, payload: FramePayload): TransmitResult {
-    if (!this.socket) return 'undeliverable';
+  /**
+   * Build the wire frame for `(kind, payload)` and run outgoing middleware,
+   * WITHOUT writing it. Returns `null` when frameBuilder/middleware dropped it.
+   * Used by transmit() and by sockets that must send the auth frame as the very
+   * first message of a connection (authTransport 'first-message').
+   */
+  buildOutgoing(kind: FrameKind, payload: FramePayload): unknown | null {
     let frame: unknown = this.buildFrame(kind, payload);
     if (frame === null) {
       this.log.debug('[SharedWS] ✗ frameBuilder dropped frame', kind, this.frameLabel(kind, payload));
-      return 'dropped';
+      return null;
     }
     for (const mw of this.middleware) {
       frame = mw(frame);
       if (frame === null) {
         this.log.debug('[SharedWS] ✗ outgoing dropped by middleware', kind, this.frameLabel(kind, payload));
-        return 'dropped';
+        return null;
       }
     }
+    return frame;
+  }
+
+  /** Build, run middleware, and write to the socket. */
+  transmit(kind: FrameKind, payload: FramePayload): TransmitResult {
+    if (!this.socket) return 'undeliverable';
+    const frame = this.buildOutgoing(kind, payload);
+    if (frame === null) return 'dropped';
     // Auth frames carry a token — never log payload or wire frame.
     if (kind === 'auth-login') {
       this.log.debug('[SharedWS] → send', kind, '(token redacted)');
