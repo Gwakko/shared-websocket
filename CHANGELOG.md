@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **React and Vue hooks for the newer APIs.** `useSocketPattern` (glob subscriptions) and
   `useSocketStats` (`ws.stats`) in both adapters; `useSocketStatus` now also returns `state`, and
   updates from socket events immediately instead of waiting for its 1s poll. The adapters now have
-  tests (jsdom for React, SSR render for Vue; new devDependencies `react-dom`, `jsdom`).
+  tests (happy-dom for React, SSR render for Vue; new devDependencies `react-dom`, `happy-dom`).
 - **`messageTtl`** — sends queued while offline are dropped, not delivered late, once older than N ms
   (leader buffer on the main thread and in workers, plus the follower outbox). Re-copy
   `socket.worker.template.txt` if you use your own worker.
