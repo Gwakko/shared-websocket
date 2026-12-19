@@ -18,11 +18,12 @@ export interface AuthManagerDeps {
   /** Leave a topic subscription (SharedWebSocket.unsubscribe). */
   unsubscribeTopic: (topic: string) => void;
   /**
-   * Called whenever credentials are dropped (deauthenticate, remote logout,
-   * server revocation) so the owner can stop reusing a static connect token on
-   * later reconnects.
+   * Called whenever this tab learns whether credentials exist: `false` on
+   * deauthenticate / remote logout / server revocation, `true` on authenticate /
+   * remote login / an adopted snapshot. The owner uses it to switch the socket
+   * between guest mode (no connect-time token) and normal mode.
    */
-  onCredentialsCleared?: () => void;
+  onCredentials?: (present: boolean) => void;
   /** Server event that signals auth was revoked (proto.authRevoked). */
   authRevokedEvent: string;
   /** Token provider for periodic refresh (options.refresh ?? options.auth). */
@@ -140,6 +141,7 @@ export class AuthManager implements Disposable {
     this.stateTouched = true;
     this.lastRefreshAt = Date.now(); // a fresh token resets refresh staleness
     this.token = token;
+    this.deps.onCredentials?.(true);
     this.deps.bus.broadcast(BUS.AUTH_TOKEN, { token });
     this.deps.bus.broadcast(BUS.LIFECYCLE, { type: 'auth', authenticated: true });
     this.deps.log.info('[SharedWS] authenticated');
@@ -191,6 +193,8 @@ export class AuthManager implements Disposable {
     if (!authenticated) {
       this.leaveAuthSubscriptions();
       this.clearCredentials();
+    } else {
+      this.deps.onCredentials?.(true);
     }
     this.deps.subs.emit(LIFECYCLE.AUTH, authenticated);
   }
@@ -199,7 +203,7 @@ export class AuthManager implements Disposable {
   private clearCredentials(): void {
     this.stateTouched = true;
     this.token = undefined;
-    this.deps.onCredentialsCleared?.();
+    this.deps.onCredentials?.(false);
   }
 
   /**
@@ -230,6 +234,7 @@ export class AuthManager implements Disposable {
     if (this.stateTouched || !snapshot.authenticated) return;
     this._isAuthenticated = true;
     this.token = snapshot.token;
+    this.deps.onCredentials?.(true);
     this.deps.subs.emit(LIFECYCLE.AUTH, true);
     this.deps.log.debug('[SharedWS] auth state adopted from another tab');
   }

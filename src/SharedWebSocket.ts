@@ -50,8 +50,8 @@ interface SocketAdapter {
   connect(): void | Promise<void>;
   send(data: unknown): boolean | void;
   reconnect(): void;
-  /** Drop the static connect token (auth callbacks are untouched). */
-  clearAuthToken?(): void;
+  /** Guest mode: connect without any connect-time token (neither `auth()` nor `authToken`). */
+  setGuest?(guest: boolean): void;
   disconnect(): void;
   onMessage(fn: EventHandler): Unsubscribe;
   onStateChange(fn: (state: string) => void): Unsubscribe;
@@ -119,7 +119,13 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
   private requestResponderCleanup: Unsubscribe | null = null;
   /** Incremented per 'connected' event; invalidates stale post-connect replays. */
   private connectionSeq = 0;
-  /** Set on logout/revocation: the static `authToken` option is no longer sent on connect. */
+  /**
+   * Set on logout/revocation, cleared on the next login: connects carry no token
+   * (`auth()` isn't even called), so a dropped connection comes back as a guest
+   * instead of silently re-authenticating — or failing — with a stale credential.
+   */
+  private guest = false;
+  /** Set at the first logout/revocation: the static `authToken` option is retired for good, even for sockets created later (leader handover). */
   private staticTokenCleared = false;
 
   constructor(
@@ -161,10 +167,15 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
       reconnect: () => this.reconnect(),
       dispatch: (kind, payload) => this.dispatch(kind, payload),
       unsubscribeTopic: (topic) => this.unsubscribe(topic),
-      onCredentialsCleared: () => {
-        // Logout / revocation: a static `authToken` must not authenticate later reconnects.
-        this.staticTokenCleared = true;
-        this.socket?.clearAuthToken?.();
+      onCredentials: (present) => {
+        this.guest = !present;
+        if (!present) this.staticTokenCleared = true;
+        this.socket?.setGuest?.(this.guest);
+        // Logging out while the socket had given up (e.g. an expired token closed
+        // it with an auth-failure code): come back as a guest right away.
+        if (!present && this.coordinator.isLeader && this.socket?.state === 'failed') {
+          this.socket.reconnect();
+        }
       },
       authRevokedEvent: this.proto.authRevoked,
       refresh: this.options.refresh ?? this.options.auth,
@@ -1015,6 +1026,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
         workerUrl: this.options.workerUrl,
         auth: this.options.auth,
         authToken: this.staticTokenCleared ? undefined : this.options.authToken,
+        guest: this.guest,
         authParam: this.options.authParam,
         ...this.authTransportOptions(),
       });
@@ -1025,6 +1037,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
       ...socketOptions,
       auth: this.options.auth,
       authToken: this.staticTokenCleared ? undefined : this.options.authToken,
+      guest: this.guest,
       authParam: this.options.authParam,
       ...this.authTransportOptions(),
       serialize: this.options.serialize,

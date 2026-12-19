@@ -26,6 +26,8 @@ interface SharedSocketOptions {
   auth?: () => string | Promise<string>;
   authToken?: string;
   authParam?: string;
+  /** Start in guest mode: connect without any token (see setGuest). */
+  guest?: boolean;
   /** How the token reaches the server (default 'query'). See SharedWebSocketOptions.authTransport. */
   authTransport?: AuthTransport;
   /** Subprotocol value prefix for authTransport 'subprotocol' (default 'bearer.'). */
@@ -49,6 +51,10 @@ export class SharedSocket implements Disposable {
   private disposed = false;
   /** Bumped on every connect()/reconnect()/disconnect() so an in-flight connect can detect it was superseded. */
   private connectGen = 0;
+  /** Guest mode: connects carry no token and `auth()` is not called. */
+  private guest: boolean;
+  /** A static `authToken` that was logged out / revoked never comes back (only `auth()` resumes). */
+  private staticDropped = false;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   /** Timestamp of the last inbound message — drives the liveness watchdog. */
@@ -61,7 +67,7 @@ export class SharedSocket implements Disposable {
   /** Persisted across attempts so the delay actually grows; reset on open/manual reconnect. */
   private backoffGen: Generator<number> | null = null;
 
-  private readonly opts: Required<Omit<SharedSocketOptions, 'auth' | 'authToken' | 'authParam' | 'authTransport' | 'authSubprotocolPrefix' | 'buildAuthFrame' | 'onAuthError' | 'pingPayload' | 'serialize' | 'deserialize' | 'authFailureCloseCodes' | 'heartbeatTimeout'>> & {
+  private readonly opts: Required<Omit<SharedSocketOptions, 'auth' | 'authToken' | 'authParam' | 'guest' | 'authTransport' | 'authSubprotocolPrefix' | 'buildAuthFrame' | 'onAuthError' | 'pingPayload' | 'serialize' | 'deserialize' | 'authFailureCloseCodes' | 'heartbeatTimeout'>> & {
     authFailureCloseCodes: ReadonlySet<number>;
     heartbeatTimeout: number;
     auth?: () => string | Promise<string>;
@@ -80,6 +86,7 @@ export class SharedSocket implements Disposable {
     private url: string,
     options: SharedSocketOptions = {},
   ) {
+    this.guest = options.guest ?? false;
     this.opts = {
       protocols: options.protocols ?? [],
       reconnect: options.reconnect ?? true,
@@ -222,13 +229,19 @@ export class SharedSocket implements Disposable {
   }
 
   /**
-   * Stop using the static `authToken` for future (re)connects — called on
-   * logout/revocation so a reconnect doesn't silently re-authenticate through
-   * the URL/subprotocol. The live connection is left open (public events keep
-   * flowing); an `auth()` callback is the app's to control and is untouched.
+   * Guest mode — on at logout/revocation, off again at the next login. While on,
+   * (re)connects carry no token and the `auth()` callback isn't called, so a
+   * dropped connection comes back as a guest rather than silently
+   * re-authenticating through a stale token (or failing because `auth()` has
+   * nothing to return). The live connection is left open.
+   *
+   * Turning it on also retires a static `authToken` for good — it was an explicit
+   * credential that has now been logged out or revoked. After the next login only
+   * the `auth()` callback (the app's to keep fresh) is consulted again.
    */
-  clearAuthToken(): void {
-    this.opts.authToken = undefined;
+  setGuest(guest: boolean): void {
+    this.guest = guest;
+    if (guest) this.staticDropped = true;
   }
 
   /**
@@ -317,7 +330,9 @@ export class SharedSocket implements Disposable {
   private async resolveConnectParams(): Promise<ConnectParams> {
     // Resolve token: callback > static > none
     let token: string | undefined;
-    if (this.opts.auth) {
+    if (this.guest) {
+      token = undefined; // logged out: connect as a guest, don't consult auth()/authToken
+    } else if (this.opts.auth) {
       // If the auth callback throws, let it propagate — connect() catches and
       // pauses reconnect until the user supplies fresh creds.
       token = await this.opts.auth();
@@ -326,7 +341,7 @@ export class SharedSocket implements Disposable {
         // condition (don't silently connect without credentials).
         throw new Error('SharedSocket: auth() returned no token');
       }
-    } else if (this.opts.authToken) {
+    } else if (this.opts.authToken && !this.staticDropped) {
       token = this.opts.authToken;
     }
 

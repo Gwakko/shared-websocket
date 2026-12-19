@@ -144,12 +144,16 @@ Notes:
 
 ### Token lifetime and exposure
 
-- **Logout / revocation.** `deauthenticate()`, a logout in *any* tab, and a server
-  `$auth:revoked` all make the library stop using the static `authToken` option: later
-  reconnects (in main-thread and Worker mode) open **without** it, so a dropped
-  connection can't silently log the user back in through the URL / subprotocol. The
-  live connection is left open for public events. An `auth()` callback is yours to
-  control — make it return nothing (or throw) after logout; the library keeps calling it.
+- **Logout / revocation → guest mode.** `deauthenticate()`, a logout in *any* tab, and a
+  server `$auth:revoked` switch the connection to **guest mode**: later reconnects (main
+  thread and Worker) carry **no** connect-time token and `auth()` is not even called, so a
+  dropped connection comes back as a guest — it can neither silently log the user back in
+  through a stale credential nor end up `failed` because `auth()` has nothing to return.
+  A static `authToken` is retired for good. The live connection is left open for public
+  events. If the socket had already given up (e.g. an expired token closed it with an
+  auth-failure code), logging out reconnects it as a guest right away. Guest mode ends at
+  the next `authenticate(token)`: from then on `auth()` is consulted again, so keep the
+  value it returns up to date. A tab promoted to leader after a logout starts as a guest too.
 - **Cross-tab handling.** The runtime token passed to `authenticate(token)` is kept in a
   private field, **not** in the `sync` store: `getSync` / `onSync` / `sync` can neither
   read nor overwrite it. It is sent to the other tabs on its own `BroadcastChannel`

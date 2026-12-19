@@ -222,26 +222,49 @@ describe('authTransport — WorkerSocket (main thread side)', () => {
     expect(String((errors[0] as Error).message)).not.toContain('no good');
     s[Symbol.dispose]();
   });
-  it('clearAuthToken() pushes token-free params to the worker (static token, no auth callback)', async () => {
+  it('setGuest(true) pushes token-free params to the worker (static token, no auth callback)', async () => {
     const s = new WorkerSocket('wss://x/ws', { authToken: TOKEN, workerUrl: 'w.js' });
     await s.connect();
     const w = FakeWorker.instances[0];
     expect(w.posted[0].url).toContain(TOKEN);
 
-    s.clearAuthToken();
+    s.setGuest(true);
     await vi.advanceTimersByTimeAsync(5);
     expect(w.posted[1]).toMatchObject({ type: 'params', url: 'wss://x/ws' });
     expect(JSON.stringify(w.posted[1])).not.toContain(TOKEN);
+
+    s.setGuest(false); // login again: the retired static token must NOT come back
+    await vi.advanceTimersByTimeAsync(5);
+    expect(w.posted).toHaveLength(2);
     s[Symbol.dispose]();
   });
 
-  it('clearAuthToken() with an auth callback leaves refreshing to the worker (no extra message)', async () => {
-    const s = new WorkerSocket('wss://x/ws', { auth: () => TOKEN, authToken: TOKEN, workerUrl: 'w.js' });
+  it('guest mode with an auth callback: the next url-request resolves token-free without calling auth()', async () => {
+    const auth = vi.fn(() => TOKEN);
+    const s = new WorkerSocket('wss://x/ws', { auth, authTransport: 'first-message', buildAuthFrame: (t) => ({ login: t }), workerUrl: 'w.js' });
     await s.connect();
     const w = FakeWorker.instances[0];
-    s.clearAuthToken();
+    expect(auth).toHaveBeenCalledTimes(1);
+
+    s.setGuest(true);
+    w.onmessage!({ data: { type: 'url-request' } } as MessageEvent);
     await vi.advanceTimersByTimeAsync(5);
-    expect(w.posted).toHaveLength(1);
+    expect(auth).toHaveBeenCalledTimes(1); // not consulted while logged out
+    expect(w.posted[1]).toMatchObject({ type: 'url', url: 'wss://x/ws' });
+    expect(w.posted[1].firstMessage).toBeUndefined();
+
+    s.setGuest(false); // next login: auth() is the source of truth again
+    w.onmessage!({ data: { type: 'url-request' } } as MessageEvent);
+    await vi.advanceTimersByTimeAsync(5);
+    expect(auth).toHaveBeenCalledTimes(2);
+    expect(w.posted[2]).toMatchObject({ firstMessage: { login: TOKEN } });
+    s[Symbol.dispose]();
+  });
+
+  it('a socket created in guest mode never sends a token', async () => {
+    const s = new WorkerSocket('wss://x/ws', { authToken: TOKEN, guest: true, workerUrl: 'w.js' });
+    await s.connect();
+    expect(JSON.stringify(FakeWorker.instances[0].posted[0])).not.toContain(TOKEN);
     s[Symbol.dispose]();
   });
 });

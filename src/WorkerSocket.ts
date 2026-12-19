@@ -23,6 +23,10 @@ export class WorkerSocket implements Disposable {
   private worker: Worker | null = null;
   private _state: SocketState = 'closed';
   private disposed = false;
+  /** Guest mode: connects carry no token and `auth()` is not called. */
+  private guest: boolean;
+  /** A static `authToken` that was logged out / revoked never comes back (only `auth()` resumes). */
+  private staticDropped = false;
   /** Bumped per connect()/disconnect() so an in-flight connect can detect it was superseded. */
   private connectGen = 0;
 
@@ -44,6 +48,8 @@ export class WorkerSocket implements Disposable {
       auth?: () => string | Promise<string>;
       authToken?: string;
       authParam?: string;
+      /** Start in guest mode: connect without any token (see setGuest). */
+      guest?: boolean;
       authTransport?: AuthTransport;
       authSubprotocolPrefix?: string;
       /** Builds the wire auth frame for authTransport 'first-message' (runs on the main thread). */
@@ -52,7 +58,9 @@ export class WorkerSocket implements Disposable {
       onAuthError?: (err: unknown) => void;
       pingPayload?: unknown;
     } = {},
-  ) {}
+  ) {
+    this.guest = this.options.guest ?? false;
+  }
 
   get state(): SocketState {
     return this._state;
@@ -147,10 +155,12 @@ export class WorkerSocket implements Disposable {
    */
   private async resolveConnectParams(): Promise<ConnectParams> {
     let token: string | undefined;
-    if (this.options.auth) {
+    if (this.guest) {
+      token = undefined; // logged out: connect as a guest, don't consult auth()/authToken
+    } else if (this.options.auth) {
       token = await this.options.auth();
       if (!token) throw new Error('WorkerSocket: auth() returned no token');
-    } else if (this.options.authToken) {
+    } else if (this.options.authToken && !this.staticDropped) {
       token = this.options.authToken;
     }
     return applyAuthTransport({
@@ -170,19 +180,21 @@ export class WorkerSocket implements Disposable {
   }
 
   /**
-   * Stop using the static `authToken` for future (re)connects (logout / revocation).
-   * The live connection stays open. The worker keeps the URL it was last given for
-   * its own automatic reconnects, so push it the token-free params right away.
-   * (With an `auth()` callback the worker already asks for fresh params itself.)
+   * Guest mode (see SharedSocket.setGuest). The live connection stays open. The
+   * worker keeps the URL it was last given for its own automatic reconnects, so
+   * when it isn't already refreshing via `auth()` (static token only), push it
+   * the token-free params right away. A retired static token never returns, so
+   * leaving guest mode needs no push.
    */
-  clearAuthToken(): void {
-    if (!this.options.authToken) return;
-    this.options.authToken = undefined;
+  setGuest(guest: boolean): void {
+    const hadStatic = !!this.options.authToken && !this.staticDropped;
+    this.guest = guest;
+    if (guest) this.staticDropped = true;
     const worker = this.worker;
-    if (!worker || this.options.auth) return;
+    if (!guest || !hadStatic || !worker || this.options.auth) return;
     this.resolveConnectParams().then(
       (p) => { if (this.worker === worker) worker.postMessage({ type: 'params', ...this.wireParams(p) }); },
-      () => { /* token-free params can't fail to resolve; nothing to do */ },
+      () => { /* resolving token-free params can't fail */ },
     );
   }
 

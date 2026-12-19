@@ -94,18 +94,6 @@ describe('static authToken is not reused after logout / revocation', () => {
     expect(MockWebSocket.instances).toHaveLength(1);
     ws.disconnect();
   });
-
-  it('an auth() callback is left to the app (still called on reconnect)', async () => {
-    const auth = vi.fn(() => 'FROM-CALLBACK');
-    const ws = await makeTab({ auth });
-    MockWebSocket.last().open();
-    ws.deauthenticate();
-    await vi.advanceTimersByTimeAsync(5);
-    const calls = auth.mock.calls.length;
-    await dropAndReconnect();
-    expect(auth.mock.calls.length).toBeGreaterThan(calls);
-    ws.disconnect();
-  });
 });
 
 describe('runtime token stays out of app-visible state and the dispatch pipeline', () => {

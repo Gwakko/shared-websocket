@@ -37,13 +37,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- **A static `authToken` is no longer reused after logout or revocation.**
-  `deauthenticate()` (from any tab) and server `$auth:revoked` now drop it, so
-  later reconnects — main thread and Worker — don't silently re-authenticate via
-  the URL / subprotocol. The live connection stays open. New worker command
-  `params` (built-in worker, inline worker and template) updates the next
-  reconnect's URL without touching the live socket. An `auth()` callback is still
-  the app's to control.
+- **Logout and revocation now switch the connection to guest mode.**
+  `deauthenticate()` (from any tab) and server `$auth:revoked` make later
+  reconnects — main thread and Worker — carry no connect-time token and skip the
+  `auth()` callback, so a dropped connection comes back as a guest instead of
+  silently re-authenticating through a stale credential or ending up `failed`
+  because `auth()` has nothing to return. A static `authToken` is retired for good;
+  `auth()` is consulted again after the next `authenticate()`. Logging out while the
+  socket had given up (auth-failure close) reconnects it as a guest right away, and
+  a tab promoted to leader after a logout starts as a guest. The live connection
+  stays open. **Behaviour change:** if your `auth()` previously kept returning a
+  token after `deauthenticate()` and relied on it for reconnects, it is no longer
+  called until the next login. New worker command `params` (built-in worker,
+  inline worker and template) updates the next reconnect's URL without touching
+  the live socket.
 - **The runtime auth token no longer lives in the app-visible sync store.**
   It was stored under the internal `$auth:token` sync key, readable via
   `getSync()` / `onSync()` and overwritable via `sync()`. It is now a private field
