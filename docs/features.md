@@ -1681,3 +1681,17 @@ construction; if other tabs are open their live values win (late-joiner
 snapshot). Values are stored as JSON under `shared-ws:sync` (`storageKey`,
 `storage` are configurable); corrupt or blocked storage is ignored. Do not
 persist secrets — use the `keys` allow-list.
+
+## Resume after reconnect
+
+```ts
+new SharedWebSocket(url, { resume: true });                              // idField 'id', event 'resume'
+new SharedWebSocket(url, { resume: { idField: 'seq', event: 'catchup' } });
+```
+
+Every tab remembers the last event id it received (`ws.lastEventId`). When the
+socket reconnects — or a new leader takes over — and after auth and channel /
+topic re-joins, the leader sends `{ event: 'resume', data: { lastEventId } }`
+so the server can replay the events missed in between. Nothing is sent until a
+first id has been seen. Your server has to implement the replay; ids should be
+monotonic per stream.

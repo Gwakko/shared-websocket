@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`resume`** — tabs track the last server event id (`ws.lastEventId`); after a reconnect or
+  leader handover the leader sends a `resume` frame with it (after auth and re-joins) so the
+  server can replay missed events.
 - **Observable adapter** (`@gwakko/shared-websocket/observable`): `eventStream`, `statusStream`,
   `syncStream` — dependency-free observables for Angular (`async` pipe / `toSignal`), RxJS
   and Solid (`from`).

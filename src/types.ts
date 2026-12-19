@@ -14,6 +14,14 @@ export type EventMap = Record<string, unknown>;
 /** Maps a request event name to its payload and response types. */
 export type RequestMap = Record<string, { data: unknown; response: unknown }>;
 
+/** Options for resuming the event stream after a reconnect. */
+export interface ResumeOptions {
+  /** Top-level field of incoming frames that carries a monotonic event id (default `'id'`). */
+  idField?: string;
+  /** Event name of the resume request frame (default `'resume'`). */
+  event?: string;
+}
+
 /** Options for persisting `sync()` values across reloads / full browser restarts. */
 export interface SyncPersistOptions {
   /** Storage key for the single JSON blob (default `'shared-ws:sync'`). */
@@ -262,6 +270,15 @@ export interface SharedWebSocketOptions<TEvents extends EventMap = EventMap> {
    * `extras` under the same name wins.
    */
   idempotencyField?: string;
+  /**
+   * Resume the stream after a reconnect or leader handover. Every tab tracks
+   * the last event id it saw (`resume.idField` on incoming frames); when the
+   * socket reconnects, after auth and channel/topic re-joins, the leader sends
+   * `{ event: 'resume', data: { lastEventId } }` so the server can replay what
+   * was missed. The server must support it. Nothing is sent before the first
+   * id has been seen. Default: off.
+   */
+  resume?: boolean | ResumeOptions;
   /**
    * Persist `sync()` values (JSON) so they survive a reload and a time when no
    * tab is open. Restored values are seeded before listeners attach; live tabs'

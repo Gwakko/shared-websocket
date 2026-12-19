@@ -80,6 +80,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
   private socket: SocketAdapter | null = null;
   private subs = new SubscriptionManager();
   private syncStore = new Map<string, unknown>();
+  private _lastEventId: string | null = null;
   private readonly syncPersistence: SyncPersistence | null;
   private tabId: string;
   private cleanups: Unsubscribe[] = [];
@@ -245,6 +246,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
     // When ANY tab receives a WS message via bus → emit to local subscribers
     this.cleanups.push(
       this.bus.subscribe<{ event: string; data: unknown; raw?: unknown }>(BUS.MESSAGE, (msg) => {
+        this.trackEventId(msg.raw);
         // Bare emit — fires any handler registered with the literal event name
         this.subs.emit(msg.event, msg.data, msg.raw);
 
@@ -1264,12 +1266,37 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
     const connection = ++this.connectionSeq;
     const stillValid = () => this.socket === socket && this.connectionSeq === connection;
 
+    // Ids seen before this connection opened: ones arriving during the join
+    // replay window belong to THIS connection and need no catch-up.
+    const resumeFrom = this._lastEventId;
     // 1. Re-authenticate first so subsequent auth-channel joins succeed.
     this.auth.reauthenticate();
     // 2. Replay the union of channels/topics across all surviving tabs.
     await this.subscriptions.replay(stillValid);
+    // 2b. Ask the server to replay what this app missed while disconnected.
+    if (stillValid()) this.sendResume(resumeFrom); // a superseded run must not send a duplicate
     // 3. Drain follower-pending dispatches that didn't reach the old leader.
     await this.outbox.replay(stillValid);
+  }
+
+  /** Last event id seen by this tab (needs the `resume` option), or `null`. */
+  get lastEventId(): string | null {
+    return this._lastEventId;
+  }
+
+  private trackEventId(raw: unknown): void {
+    const resume = this.options.resume;
+    if (!resume) return;
+    const field = resume === true ? 'id' : (resume.idField ?? 'id');
+    const id = (raw as Record<string, unknown> | null | undefined)?.[field];
+    if (typeof id === 'string' || typeof id === 'number') this._lastEventId = String(id);
+  }
+
+  private sendResume(lastEventId: string | null): void {
+    const resume = this.options.resume;
+    if (!resume || lastEventId === null) return;
+    const event = resume === true ? 'resume' : (resume.event ?? 'resume');
+    this.framePipeline.transmit('event', { event, data: { lastEventId } });
   }
 
   private handleLoseLeadership(): void {
