@@ -794,6 +794,8 @@ Sync state across tabs via BroadcastChannel — no server roundtrip.
 > `onSync()` / `isAuthenticated` reflect what happened before it opened (listeners fire
 > once, a moment after construction). Anything the new tab receives live in the
 > meantime wins over the snapshot, and a tab that opens alone simply starts empty.
+> The connection state (`connected` / `connectionState`) is part of the snapshot, so
+> `onConnect` / `onReconnecting` / `onReconnectFailed` fire for the new tab as well.
 > The snapshot comes from the other tabs' memory — it is not persisted, so values
 > are gone once every tab is closed.
 

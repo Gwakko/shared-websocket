@@ -151,6 +151,8 @@ describe('TabStateSync — live values beat the snapshot', () => {
       applySync: () => {},
       exportAuth: () => undefined,
       applyAuth: () => {},
+      exportConnection: () => undefined,
+      applyConnection: () => {},
       log,
     });
 
@@ -161,6 +163,8 @@ describe('TabStateSync — live values beat the snapshot', () => {
       applySync: (k, v) => { joinerStore.set(k, v); },
       exportAuth: () => undefined,
       applyAuth: () => {},
+      exportConnection: () => undefined,
+      applyConnection: () => {},
       log,
     });
     joiner.request();

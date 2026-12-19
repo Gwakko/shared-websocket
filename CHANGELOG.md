@@ -35,6 +35,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   snapshot (same-origin `BroadcastChannel`, one-shot reply topic) so the new tab
   can log in again if it becomes leader.
 
+- **`connected` is now truthful in follower tabs, and late tabs learn the
+  connection state.** `ws.connected` returned `true` in every follower regardless
+  of the leader's socket (even while it was reconnecting or had failed). Every tab
+  now tracks the leader's lifecycle events: `connected` reflects reality and the new
+  `connectionState` (`'connecting' | 'connected' | 'reconnecting' | 'closed' |
+  'failed'`) gives the detail. A tab opened later adopts the state in its snapshot
+  and fires `onConnect` / `onReconnecting` / `onReconnectFailed` accordingly. If a
+  leader tab dies without notice, followers stay stale until the next leader
+  starts connecting (≤ `leaderTimeout`). **Behaviour change:** code that relied on
+  `ws.connected === true` in followers regardless of the connection will now see
+  `false` while disconnected (which is what `useSocketStatus().connected` should
+  have shown).
+
 ### Security
 
 - **Logout and revocation now switch the connection to guest mode.**

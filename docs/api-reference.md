@@ -73,7 +73,8 @@ Callback receives `{ ws, signal }` — destructure what you need. Signal aborts 
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `connected` | `boolean` | Connection status |
+| `connected` | `boolean` | `true` while the shared WebSocket is connected — accurate in **every** tab (followers mirror the leader) |
+| `connectionState` | `'connecting' \| 'connected' \| 'reconnecting' \| 'closed' \| 'failed'` | Finer-grained connection state as seen from this tab. A leader that crashes without notice leaves followers stale until the next leader starts connecting (≤ `leaderTimeout`) |
 | `tabRole` | `'leader' \| 'follower'` | Current tab's role |
 | `isActive` | `boolean` | Whether this tab is visible/focused |
 | `isAuthenticated` | `boolean` | Whether user is authenticated via runtime auth |

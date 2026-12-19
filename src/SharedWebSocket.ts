@@ -13,7 +13,7 @@ import { AuthManager } from './AuthManager';
 import { TabStateSync } from './TabStateSync';
 import { PushManager, type PushConfig } from './PushManager';
 import { BUS, LIFECYCLE, WS_DEFAULTS, MESSAGE_BUS_CHANNEL, syncEventKey } from './constants';
-import type { SharedWebSocketOptions, TabRole, Unsubscribe, EventHandler, Channel, EventProtocol, EventMap, Logger, Middleware, FrameKind, FramePayload, ChannelAckResult, StreamOptions } from './types';
+import type { SharedWebSocketOptions, SocketState, TabRole, Unsubscribe, EventHandler, Channel, EventProtocol, EventMap, Logger, Middleware, FrameKind, FramePayload, ChannelAckResult, StreamOptions } from './types';
 
 const DEFAULT_PROTOCOL: EventProtocol = {
   eventField: 'event',
@@ -120,6 +120,14 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
   /** Incremented per 'connected' event; invalidates stale post-connect replays. */
   private connectionSeq = 0;
   /**
+   * Connection state as every tab sees it, driven by the lifecycle events the
+   * leader broadcasts (the leader's own events self-deliver). Lets a follower
+   * answer `connected` honestly instead of assuming the leader is fine.
+   */
+  private connState: SocketState = 'closed';
+  /** A live lifecycle event arrived — it beats any late-joiner snapshot. */
+  private connTouched = false;
+  /**
    * Set on logout/revocation, cleared on the next login: connects carry no token
    * (`auth()` isn't even called), so a dropped connection comes back as a guest
    * instead of silently re-authenticating — or failing — with a stale credential.
@@ -198,6 +206,12 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
       },
       exportAuth: () => this.auth.exportState(),
       applyAuth: (snapshot) => this.auth.applyState(snapshot),
+      exportConnection: () => (this.connState === 'closed' ? undefined : this.connState),
+      applyConnection: (state) => {
+        if (this.connTouched) return;
+        this.applyConnectionState(state);
+        this.log.debug('[SharedWS] connection state adopted from another tab', state);
+      },
       log: this.log,
     });
 
@@ -297,17 +311,24 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
     this.cleanups.push(
       this.bus.subscribe<{ type: string; isLeader?: boolean; error?: unknown; authenticated?: boolean }>(BUS.LIFECYCLE, (msg) => {
         switch (msg.type) {
+          case 'connecting':
+            this.connTouched = true;
+            this.connState = 'connecting';
+            break;
           case 'connect':
-            this.subs.emit(LIFECYCLE.CONNECT, undefined);
+            this.applyConnectionState('connected');
             break;
           case 'disconnect':
+            // 'failed' is followed by a disconnect — keep the more informative state.
+            this.connTouched = true;
+            if (this.connState !== 'failed') this.connState = 'closed';
             this.subs.emit(LIFECYCLE.DISCONNECT, undefined);
             break;
           case 'reconnecting':
-            this.subs.emit(LIFECYCLE.RECONNECTING, undefined);
+            this.applyConnectionState('reconnecting');
             break;
           case 'reconnectFailed':
-            this.subs.emit(LIFECYCLE.RECONNECT_FAILED, undefined);
+            this.applyConnectionState('failed');
             break;
           case 'leader':
             this.subs.emit(LIFECYCLE.LEADER, msg.isLeader);
@@ -374,8 +395,31 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
     this.tabState.request();
   }
 
+  /**
+   * Whether the shared WebSocket is connected right now — for EVERY tab. A
+   * follower reflects the leader's real state (it used to report `true`
+   * unconditionally). If the leader tab crashes without notice this stays stale
+   * until the next leader starts connecting (up to `leaderTimeout`).
+   */
   get connected(): boolean {
-    return this.socket?.state === 'connected' || !this.coordinator.isLeader;
+    return this.connectionState === 'connected';
+  }
+
+  /** `'connecting' | 'connected' | 'reconnecting' | 'closed' | 'failed'`, as seen from this tab. */
+  get connectionState(): SocketState {
+    // The leader owns the socket: its own state is the truth.
+    return this.coordinator.isLeader && this.socket ? (this.socket.state as SocketState) : this.connState;
+  }
+
+  /** Record a connection state and notify the matching `onConnect`/`onReconnecting`/`onReconnectFailed` listeners. */
+  private applyConnectionState(state: SocketState): void {
+    this.connTouched = true;
+    this.connState = state;
+    switch (state) {
+      case 'connected': this.subs.emit(LIFECYCLE.CONNECT, undefined); break;
+      case 'reconnecting': this.subs.emit(LIFECYCLE.RECONNECTING, undefined); break;
+      case 'failed': this.subs.emit(LIFECYCLE.RECONNECT_FAILED, undefined); break;
+    }
   }
 
   get tabRole(): TabRole {
@@ -1059,6 +1103,9 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
     this.socket.onStateChange((state: string) => {
       this.log.info('[SharedWS]', state === 'connected' ? '✓ connected' : state === 'reconnecting' ? '🔄 reconnecting' : state === 'failed' ? '✗ reconnect failed' : `state: ${state}`);
       switch (state) {
+        case 'connecting':
+          this.bus.broadcast(BUS.LIFECYCLE, { type: 'connecting' });
+          break;
         case 'connected':
           this.bus.broadcast(BUS.LIFECYCLE, { type: 'connect' });
           void this.onConnected();

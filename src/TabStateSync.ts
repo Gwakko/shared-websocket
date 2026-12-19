@@ -2,7 +2,7 @@ import './utils/disposable';
 import { generateId } from './utils/id';
 import { MessageBus } from './MessageBus';
 import { BUS, busStateReply, WS_DEFAULTS } from './constants';
-import type { Logger, Unsubscribe } from './types';
+import type { Logger, SocketState, Unsubscribe } from './types';
 
 /** Auth part of a snapshot: lets a late tab report `isAuthenticated` and re-login after a handover. */
 export interface AuthSnapshot {
@@ -13,6 +13,8 @@ export interface AuthSnapshot {
 interface StateSnapshot {
   sync: Array<[string, unknown]>;
   auth?: AuthSnapshot;
+  /** Connection state as the sharing tab last saw it from the leader. */
+  connection?: SocketState;
 }
 
 export interface TabStateSyncDeps {
@@ -25,6 +27,10 @@ export interface TabStateSyncDeps {
   exportAuth: () => AuthSnapshot | undefined;
   /** Apply a snapshot's auth state (no-op if this tab already learned it live). */
   applyAuth: (snapshot: AuthSnapshot) => void;
+  /** Connection state to share, or `undefined` while there is nothing to report (closed/never connected). */
+  exportConnection: () => SocketState | undefined;
+  /** Adopt a snapshot's connection state (no-op if this tab already learned it live). */
+  applyConnection: (state: SocketState) => void;
   log: Logger;
 }
 
@@ -52,8 +58,13 @@ export class TabStateSync implements Disposable {
       deps.bus.subscribe<{ replyId: string }>(BUS.STATE_REQUEST, (req) => {
         const sync = deps.syncEntries();
         const auth = deps.exportAuth();
-        if (sync.length === 0 && !auth) return; // nothing to tell the newcomer
-        const snapshot: StateSnapshot = { sync, ...(auth ? { auth } : {}) };
+        const connection = deps.exportConnection();
+        if (sync.length === 0 && !auth && !connection) return; // nothing to tell the newcomer
+        const snapshot: StateSnapshot = {
+          sync,
+          ...(auth ? { auth } : {}),
+          ...(connection ? { connection } : {}),
+        };
         deps.bus.publish(busStateReply(req.replyId), snapshot);
       }),
     );
@@ -81,6 +92,7 @@ export class TabStateSync implements Disposable {
         if (!this.touched.has(key)) this.deps.applySync(key, value);
       }
       if (snap.auth) this.deps.applyAuth(snap.auth);
+      if (snap.connection) this.deps.applyConnection(snap.connection);
       this.deps.log.debug('[SharedWS] applied state snapshot from another tab', { keys: snap.sync?.length ?? 0 });
       finish(); // first reply wins
     });
