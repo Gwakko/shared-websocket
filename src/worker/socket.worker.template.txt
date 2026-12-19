@@ -4,6 +4,15 @@
  * Copy this file into your project and customize serialize/deserialize.
  * Then pass the URL to SharedWebSocket:
  *
+ * Protocol (main thread ⇄ worker) — keep it in sync with the built-in worker:
+ *   main → worker: connect | send | reconnect | disconnect | url | url-failed
+ *   worker → main: state | message | open | close | error | url-request
+ *
+ * `url-request` / `url` / `url-failed`: when `auth()` is configured, tokens in the
+ * URL expire, so before every automatic reconnect the worker asks the main thread
+ * for a fresh URL instead of reusing the original one. If you drop this handshake
+ * your worker keeps reconnecting with the first (eventually stale) token.
+ *
  * @example
  * // Vite
  * new SharedWebSocket(url, {
@@ -57,19 +66,24 @@ function deserialize(raw: string | ArrayBuffer): unknown {
 
 // ─── WORKER LOGIC (do not modify below) ──────────
 
-type SocketState = 'connecting' | 'connected' | 'reconnecting' | 'closed';
+type SocketState = 'connecting' | 'connected' | 'reconnecting' | 'closed' | 'failed';
 
 interface WorkerCommand {
-  type: 'connect' | 'send' | 'disconnect';
+  type: 'connect' | 'send' | 'disconnect' | 'reconnect' | 'url' | 'url-failed';
+  /** connect: initial URL · reconnect: freshly resolved URL · url: reply to url-request */
   url?: string;
   protocols?: string[];
   data?: unknown;
   reconnect?: boolean;
   reconnectMaxDelay?: number;
+  reconnectMaxRetries?: number;
+  authFailureCloseCodes?: number[];
   heartbeatInterval?: number;
   heartbeatTimeout?: number;
   bufferSize?: number;
   pingPayload?: unknown;
+  /** connect: ask the main thread for a fresh URL (token) before each automatic reconnect. */
+  refreshUrl?: boolean;
 }
 
 let ws: WebSocket | null = null;
@@ -83,12 +97,19 @@ let currentUrl = '';
 let currentProtocols: string[] = [];
 let shouldReconnect = true;
 let maxDelay = 30_000;
+let maxRetries = Infinity;
+let authFailureCloseCodes: Set<number> = new Set([1008]);
 let heartbeatInterval = 30_000;
 let heartbeatTimeout = 0;
 let lastInboundAt = 0;
 let maxBuffer = 100;
 let pingPayload: unknown = { type: 'ping' };
 let backoffDelay = 1000;
+let reconnectAttempts = 0;
+// Fresh-URL handshake (see header). `awaitingUrl` guards against a stale reply
+// arriving after a manual reconnect / disconnect superseded the request.
+let refreshUrl = false;
+let awaitingUrl = false;
 
 function setState(s: SocketState) {
   state = s;
@@ -113,6 +134,7 @@ function connect() {
   ws.onopen = () => {
     setState('connected');
     backoffDelay = 1000;
+    reconnectAttempts = 0;
     lastInboundAt = Date.now();
     self.postMessage({ type: 'open' });
     flushBuffer();
@@ -133,6 +155,11 @@ function connect() {
   ws.onclose = (ev) => {
     stopHeartbeat();
     self.postMessage({ type: 'close', code: ev.code, reason: ev.reason });
+    if (authFailureCloseCodes.has(ev.code)) {
+      // Credentials rejected — don't burn retries; the app must authenticate again.
+      setState('failed');
+      return;
+    }
     if (!disposed && shouldReconnect && ev.code !== 1000) {
       scheduleReconnect();
     } else {
@@ -148,8 +175,8 @@ function connect() {
 function send(data: unknown) {
   if (state === 'connected' && ws?.readyState === WebSocket.OPEN) {
     ws.send(serialize(data));
-  } else if (buffer.length < maxBuffer) {
-    buffer.push(data);
+  } else if (state === 'connecting' || state === 'reconnecting') {
+    if (buffer.length < maxBuffer) buffer.push(data);
   }
 }
 
@@ -169,6 +196,24 @@ function disconnect() {
   }
   buffer = [];
   setState('closed');
+}
+
+/** Retry now: reset backoff, drop any pending timer/URL request, reconnect. */
+function manualReconnect() {
+  if (disposed) return;
+  clearReconnect();
+  reconnectAttempts = 0;
+  backoffDelay = 1000;
+  if (ws) {
+    ws.onclose = null;
+    ws.onmessage = null;
+    ws.onerror = null;
+    if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+      ws.close(1000, 'manual reconnect');
+    }
+    ws = null;
+  }
+  connect();
 }
 
 function flushBuffer() {
@@ -196,15 +241,31 @@ function stopHeartbeat() {
 }
 
 function scheduleReconnect() {
+  reconnectAttempts++;
+  if (reconnectAttempts > maxRetries) {
+    setState('failed');
+    return;
+  }
   setState('reconnecting');
   clearReconnect();
   const jitter = backoffDelay * 0.25 * (Math.random() * 2 - 1);
   const delay = Math.min(backoffDelay + jitter, maxDelay);
-  reconnectTimer = setTimeout(() => { if (!disposed) connect(); }, delay);
+  reconnectTimer = setTimeout(() => {
+    if (disposed) return;
+    if (refreshUrl) {
+      // Ask the main thread (which owns auth()) for a fresh URL; we reconnect
+      // when the `url` reply arrives.
+      awaitingUrl = true;
+      self.postMessage({ type: 'url-request' });
+    } else {
+      connect();
+    }
+  }, delay);
   backoffDelay = Math.min(backoffDelay * 2, maxDelay);
 }
 
 function clearReconnect() {
+  awaitingUrl = false;
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
 }
 
@@ -216,14 +277,36 @@ self.onmessage = (ev: MessageEvent<WorkerCommand>) => {
       currentProtocols = cmd.protocols ?? [];
       if (cmd.reconnect !== undefined) shouldReconnect = cmd.reconnect;
       if (cmd.reconnectMaxDelay) maxDelay = cmd.reconnectMaxDelay;
+      if (cmd.reconnectMaxRetries !== undefined) maxRetries = cmd.reconnectMaxRetries;
+      if (cmd.authFailureCloseCodes) authFailureCloseCodes = new Set(cmd.authFailureCloseCodes);
       if (cmd.heartbeatInterval) heartbeatInterval = cmd.heartbeatInterval;
       if (cmd.heartbeatTimeout) heartbeatTimeout = cmd.heartbeatTimeout;
       if (cmd.bufferSize) maxBuffer = cmd.bufferSize;
       if (cmd.pingPayload !== undefined) pingPayload = cmd.pingPayload;
+      refreshUrl = cmd.refreshUrl === true;
       connect();
       break;
     case 'send':
       send(cmd.data);
+      break;
+    case 'reconnect':
+      if (cmd.url) currentUrl = cmd.url; // main re-resolved auth() for us
+      manualReconnect();
+      break;
+    case 'url':
+      // Reply to `url-request`; ignore if superseded (manual reconnect/disconnect).
+      if (awaitingUrl && !disposed && cmd.url) {
+        awaitingUrl = false;
+        currentUrl = cmd.url;
+        connect();
+      }
+      break;
+    case 'url-failed':
+      // auth() failed on the main thread — stop retrying until the app re-authenticates.
+      if (awaitingUrl && !disposed) {
+        awaitingUrl = false;
+        setState('failed');
+      }
       break;
     case 'disconnect':
       disconnect();

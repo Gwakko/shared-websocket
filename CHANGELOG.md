@@ -4,6 +4,19 @@ All notable changes to `@gwakko/shared-websocket` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **`socket.worker.template.txt` now implements the current worker protocol.**
+  The copy-paste template lacked `reconnect`, the `failed` state,
+  `authFailureCloseCodes`, `reconnectMaxRetries` and the fresh-URL handshake
+  (`url-request` / `url` / `url-failed`), so a worker copied from it kept
+  reconnecting with the original, eventually stale, token and ignored manual
+  `reconnect()`. If you copied the template earlier, re-copy it (keep your own
+  `serialize` / `deserialize`). A new test runs the built-in worker and the
+  template through the same protocol suite so they can't drift apart again.
+
 ## [0.19.0] - 2026-12-19
 
 ### Added
