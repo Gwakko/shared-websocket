@@ -19,7 +19,7 @@
 type SocketState = 'connecting' | 'connected' | 'reconnecting' | 'closed' | 'failed';
 
 interface WorkerCommand {
-  type: 'connect' | 'send' | 'disconnect' | 'reconnect';
+  type: 'connect' | 'send' | 'disconnect' | 'reconnect' | 'url' | 'url-failed';
   url?: string;
   protocols?: string[];
   data?: unknown;
@@ -30,6 +30,9 @@ interface WorkerCommand {
   heartbeatInterval?: number;
   heartbeatTimeout?: number;
   bufferSize?: number;
+  /** connect: ask the main thread for a fresh URL (token) before each automatic reconnect. */
+  refreshUrl?: boolean;
+  pingPayload?: unknown;
 }
 
 let ws: WebSocket | null = null;
@@ -49,6 +52,11 @@ let heartbeatInterval = 30_000;
 let heartbeatTimeout = 0;
 let lastInboundAt = 0;
 let maxBuffer = 100;
+let pingPayload: unknown = { type: 'ping' };
+// Fresh-URL handshake: tokens in the URL expire, so before a reconnect we ask
+// the main thread (which owns auth()) for a new one instead of reusing currentUrl.
+let refreshUrl = false;
+let awaitingUrl = false;
 
 // Backoff state
 let backoffDelay = 1000;
@@ -169,7 +177,7 @@ function startHeartbeat() {
       return;
     }
     if (ws?.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: 'ping' }));
+      ws.send(JSON.stringify(pingPayload));
     }
   }, heartbeatInterval);
 }
@@ -195,7 +203,13 @@ function scheduleReconnect() {
   const delay = Math.min(backoffDelay + jitter, maxDelay);
 
   reconnectTimer = setTimeout(() => {
-    if (!disposed) doConnect();
+    if (disposed) return;
+    if (refreshUrl) {
+      awaitingUrl = true;
+      self.postMessage({ type: 'url-request' });
+    } else {
+      doConnect();
+    }
   }, delay);
 
   backoffDelay = Math.min(backoffDelay * 2, maxDelay);
@@ -221,6 +235,7 @@ function manualReconnect() {
 }
 
 function clearReconnect() {
+  awaitingUrl = false;
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
@@ -240,6 +255,8 @@ self.onmessage = (ev: MessageEvent<WorkerCommand>) => {
       if (cmd.heartbeatInterval) heartbeatInterval = cmd.heartbeatInterval;
       if (cmd.heartbeatTimeout) heartbeatTimeout = cmd.heartbeatTimeout;
       if (cmd.bufferSize) maxBuffer = cmd.bufferSize;
+      if (cmd.pingPayload !== undefined) pingPayload = cmd.pingPayload;
+      refreshUrl = cmd.refreshUrl === true;
       connect(cmd.url!, cmd.protocols ?? []);
       break;
 
@@ -248,7 +265,24 @@ self.onmessage = (ev: MessageEvent<WorkerCommand>) => {
       break;
 
     case 'reconnect':
+      if (cmd.url) currentUrl = cmd.url;
       manualReconnect();
+      break;
+
+    case 'url':
+      // Reply to a url-request; ignore if superseded (manual reconnect/disconnect).
+      if (awaitingUrl && !disposed && cmd.url) {
+        awaitingUrl = false;
+        currentUrl = cmd.url;
+        doConnect();
+      }
+      break;
+
+    case 'url-failed':
+      if (awaitingUrl && !disposed) {
+        awaitingUrl = false;
+        setState('failed');
+      }
       break;
 
     case 'disconnect':

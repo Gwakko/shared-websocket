@@ -58,37 +58,26 @@ export class WorkerSocket implements Disposable {
   async connect(): Promise<void> {
     if (this.disposed) return;
     const gen = ++this.connectGen;
-    // Resolve auth token before sending to worker (functions can't cross worker boundary)
-    let authToken: string | undefined;
-    if (this.options.auth) {
-      try {
-        authToken = await this.options.auth();
-      } catch {
-        // auth() threw — pause reconnect until user provides fresh creds.
-        if (this.disposed || gen !== this.connectGen) return;
-        this.setState('failed');
-        return;
-      }
+    let connectUrl: string;
+    try {
+      connectUrl = await this.resolveUrl();
+    } catch {
+      // auth() threw or returned no token — pause reconnect until user
+      // provides fresh creds via ws.authenticate(token) or ws.reconnect().
       if (this.disposed || gen !== this.connectGen) return;
-      if (!authToken) {
-        // Configured auth callback returned nothing — same fail-closed behavior.
-        this.setState('failed');
-        return;
-      }
-    } else if (this.options.authToken) {
-      authToken = this.options.authToken;
+      this.setState('failed');
+      return;
     }
-
-    // Build URL with auth token
-    const connectUrl = authToken ? this.buildUrl(authToken) : this.url;
+    if (this.disposed || gen !== this.connectGen) return;
 
     // Create worker from inline blob if no workerUrl provided
     const workerUrl = this.options.workerUrl ?? this.createWorkerBlob();
 
     this.worker?.terminate(); // never leave a previous worker (and its socket) running
-    this.worker = new Worker(workerUrl, { type: 'module' });
+    const worker = new Worker(workerUrl, { type: 'module' });
+    this.worker = worker;
 
-    this.worker.onmessage = (ev: MessageEvent) => {
+    worker.onmessage = (ev: MessageEvent) => {
       const msg = ev.data;
 
       switch (msg.type) {
@@ -99,6 +88,15 @@ export class WorkerSocket implements Disposable {
 
         case 'message':
           for (const fn of this.onMessageFns) fn(msg.data);
+          break;
+
+        case 'url-request':
+          // The worker is about to reconnect and wants a fresh URL: tokens
+          // expire, so re-run auth() instead of reusing the original one.
+          this.resolveUrl().then(
+            (url) => { if (this.worker === worker) worker.postMessage({ type: 'url', url }); },
+            () => { if (this.worker === worker) worker.postMessage({ type: 'url-failed' }); },
+          );
           break;
 
         case 'open':
@@ -114,8 +112,9 @@ export class WorkerSocket implements Disposable {
       }
     };
 
-    this.worker.postMessage({
+    worker.postMessage({
       type: 'connect',
+      refreshUrl: !!this.options.auth,
       url: connectUrl,
       protocols: this.options.protocols ?? [],
       reconnect: this.options.reconnect ?? true,
@@ -127,6 +126,18 @@ export class WorkerSocket implements Disposable {
       bufferSize: this.options.sendBuffer ?? 100,
       pingPayload: this.options.pingPayload,
     });
+  }
+
+  /** Resolve the connect URL, calling `auth()` fresh each time. Throws on auth failure. */
+  private async resolveUrl(): Promise<string> {
+    let token: string | undefined;
+    if (this.options.auth) {
+      token = await this.options.auth();
+      if (!token) throw new Error('WorkerSocket: auth() returned no token');
+    } else if (this.options.authToken) {
+      token = this.options.authToken;
+    }
+    return token ? this.buildUrl(token) : this.url;
   }
 
   private buildUrl(token: string): string {
@@ -143,7 +154,18 @@ export class WorkerSocket implements Disposable {
 
   /** Manually trigger reconnect: resets retry counter, attempts a fresh connection. */
   reconnect(): void {
-    this.worker?.postMessage({ type: 'reconnect' });
+    if (this.disposed) return;
+    // No worker yet (e.g. auth() failed on the first connect): start over.
+    if (!this.worker) {
+      void this.connect();
+      return;
+    }
+    const worker = this.worker;
+    // Re-resolve the URL so a token refreshed since the last connect is used.
+    this.resolveUrl().then(
+      (url) => { if (this.worker === worker) worker.postMessage({ type: 'reconnect', url }); },
+      () => { if (this.worker === worker && !this.disposed) this.setState('failed'); },
+    );
   }
 
   disconnect(): void {
@@ -176,7 +198,7 @@ export class WorkerSocket implements Disposable {
       let url = '', protocols = [], shouldReconnect = true;
       let maxDelay = 30000, maxRetries = Infinity, hbInterval = 30000, hbTimeout = 0, lastInbound = 0, maxBuf = 100;
       let authFailCodes = new Set([1008]);
-      let delay = 1000, attempts = 0, pingPayload = '{"type":"ping"}';
+      let delay = 1000, attempts = 0, pingPayload = '{"type":"ping"}', refreshUrl = false, awaitingUrl = false;
 
       function setState(s) { state = s; self.postMessage({ type: 'state', state: s }); }
       function connect() {
@@ -202,22 +224,24 @@ export class WorkerSocket implements Disposable {
         if (attempts > maxRetries) { setState('failed'); return; }
         setState('reconnecting');
         const j = delay * 0.25 * (Math.random() * 2 - 1);
-        reconnectTimer = setTimeout(() => { if (!disposed) connect(); }, Math.min(delay + j, maxDelay));
+        reconnectTimer = setTimeout(() => { if (disposed) return; if (refreshUrl) { awaitingUrl = true; self.postMessage({ type: 'url-request' }); } else connect(); }, Math.min(delay + j, maxDelay));
         delay = Math.min(delay * 2, maxDelay);
       }
       function manualReconnect() {
         if (disposed) return;
         if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-        attempts = 0; delay = 1000;
+        awaitingUrl = false; attempts = 0; delay = 1000;
         if (ws) { ws.onclose = null; ws.onmessage = null; ws.onerror = null; if (ws.readyState < 2) ws.close(1000, 'manual reconnect'); ws = null; }
         connect();
       }
       self.onmessage = (e) => {
         const c = e.data;
-        if (c.type === 'connect') { url = c.url; protocols = c.protocols || []; shouldReconnect = c.reconnect ?? true; maxDelay = c.reconnectMaxDelay || 30000; maxRetries = c.reconnectMaxRetries ?? Infinity; if (c.authFailureCloseCodes) authFailCodes = new Set(c.authFailureCloseCodes); hbInterval = c.heartbeatInterval || 30000; hbTimeout = c.heartbeatTimeout || 0; maxBuf = c.bufferSize || 100; if (c.pingPayload) pingPayload = JSON.stringify(c.pingPayload); connect(); }
+        if (c.type === 'connect') { url = c.url; protocols = c.protocols || []; shouldReconnect = c.reconnect ?? true; maxDelay = c.reconnectMaxDelay || 30000; maxRetries = c.reconnectMaxRetries ?? Infinity; if (c.authFailureCloseCodes) authFailCodes = new Set(c.authFailureCloseCodes); hbInterval = c.heartbeatInterval || 30000; hbTimeout = c.heartbeatTimeout || 0; maxBuf = c.bufferSize || 100; if (c.pingPayload) pingPayload = JSON.stringify(c.pingPayload); refreshUrl = c.refreshUrl === true; connect(); }
         if (c.type === 'send') send(c.data);
-        if (c.type === 'reconnect') manualReconnect();
-        if (c.type === 'disconnect') { disposed = true; stopHB(); if (reconnectTimer) clearTimeout(reconnectTimer); if (ws) { ws.onclose = null; if (ws.readyState < 2) ws.close(1000); ws = null; } buffer = []; setState('closed'); }
+        if (c.type === 'reconnect') { if (c.url) url = c.url; manualReconnect(); }
+        if (c.type === 'url' && awaitingUrl && !disposed && c.url) { awaitingUrl = false; url = c.url; connect(); }
+        if (c.type === 'url-failed' && awaitingUrl && !disposed) { awaitingUrl = false; setState('failed'); }
+        if (c.type === 'disconnect') { disposed = true; awaitingUrl = false; stopHB(); if (reconnectTimer) clearTimeout(reconnectTimer); if (ws) { ws.onclose = null; if (ws.readyState < 2) ws.close(1000); ws = null; } buffer = []; setState('closed'); }
       };
     `;
     const blob = new Blob([code], { type: 'application/javascript' });
