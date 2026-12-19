@@ -1695,3 +1695,23 @@ topic re-joins, the leader sends `{ event: 'resume', data: { lastEventId } }`
 so the server can replay the events missed in between. Nothing is sent until a
 first id has been seen. Your server has to implement the replay; ids should be
 monotonic per stream.
+
+## Switching users on one instance
+
+You do not need to recreate (or "reconnect after disconnect") the instance when the user changes.
+`disconnect()` is terminal, but logout/login already switch identity in place and keep every handler:
+
+```ts
+// user A logs out
+ws.deauthenticate();          // leaves auth channels/topics; later (re)connects carry no token
+clearStoredCredentials();
+
+// user B logs in
+ws.authenticate(tokenB);      // sends the login frame on the live connection; reconnects now use B
+```
+
+After logout the connection reconnects as a **guest** (no token, `auth()` is not consulted, a static
+`authToken` is retired), so A's credentials can never come back. Handlers registered with `on()`,
+channels, middleware and `sync()` state stay in place. Create a new `SharedWebSocket` only when you
+want a different **URL** or different constructor options.
+

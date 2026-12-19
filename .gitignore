@@ -8,3 +8,5 @@ dist/
 coverage/
 test-results/
 playwright-report/
+pnpm-lock.yaml
+pnpm-workspace.yaml
