@@ -1,6 +1,6 @@
 import { ref, onUnmounted, readonly, type Ref } from 'vue';
 import { useSharedWebSocket } from './plugin';
-import type { TabRole, SocketLifecycleHandlers } from '../../types';
+import type { TabRole, SocketLifecycleHandlers, SocketState, SocketStats } from '../../types';
 
 /**
  * Reactive connection status.
@@ -10,24 +10,41 @@ import type { TabRole, SocketLifecycleHandlers } from '../../types';
  */
 export function useSocketStatus(): {
   connected: Ref<boolean>;
+  state: Ref<SocketState>;
   tabRole: Ref<TabRole>;
   isAuthenticated: Ref<boolean>;
 } {
   const socket = useSharedWebSocket();
   const connected = ref(socket.connected);
+  const state = ref<SocketState>(socket.connectionState);
   const tabRole = ref<TabRole>(socket.tabRole);
   const isAuthenticated = ref(socket.isAuthenticated);
 
-  const timer = setInterval(() => {
+  const refresh = () => {
     connected.value = socket.connected;
+    state.value = socket.connectionState;
     tabRole.value = socket.tabRole;
     isAuthenticated.value = socket.isAuthenticated;
-  }, 1000);
+  };
+  // Event-driven for instant updates; the interval is only a safety net.
+  const unsubs = [
+    socket.onConnect(refresh),
+    socket.onDisconnect(refresh),
+    socket.onReconnecting(refresh),
+    socket.onReconnectFailed(refresh),
+    socket.onLeaderChange(refresh),
+    socket.onAuthChange(refresh),
+  ];
+  const timer = setInterval(refresh, 1000);
 
-  onUnmounted(() => clearInterval(timer));
+  onUnmounted(() => {
+    clearInterval(timer);
+    unsubs.forEach((u) => u());
+  });
 
   return {
     connected: readonly(connected) as Ref<boolean>,
+    state: readonly(state) as Ref<SocketState>,
     tabRole: readonly(tabRole) as Ref<TabRole>,
     isAuthenticated: readonly(isAuthenticated) as Ref<boolean>,
   };
@@ -107,4 +124,21 @@ export function useSocketReconnect(): {
       socket.reconnect();
     },
   };
+}
+
+/**
+ * Diagnostic counters (`ws.stats`) as a reactive ref, refreshed on an interval.
+ *
+ * @example
+ * const stats = useSocketStats(2000);
+ * // stats.value.framesReceived, stats.value.reconnects …
+ */
+export function useSocketStats(intervalMs = 1000): Ref<SocketStats> {
+  const socket = useSharedWebSocket();
+  const stats = ref<SocketStats>(socket.stats) as Ref<SocketStats>;
+  const timer = setInterval(() => {
+    stats.value = socket.stats;
+  }, intervalMs);
+  onUnmounted(() => clearInterval(timer));
+  return readonly(stats) as Ref<SocketStats>;
 }

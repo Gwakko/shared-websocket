@@ -1,6 +1,6 @@
 import { useEffect, useState, useEffectEvent } from 'react';
 import { useSharedWebSocket } from './context';
-import type { EventHandler } from '../../types';
+import type { EventHandler, PatternHandler } from '../../types';
 
 /**
  * Subscribe to a WebSocket event.
@@ -87,4 +87,24 @@ export function useSocketCallback<T>(event: string, callback: (data: T, raw?: un
     if (!socket) return;
     return socket.on(event, handler as EventHandler);
   }, [socket, event]);
+}
+
+/**
+ * Subscribe to every event matching a glob (`*` = any characters). Fire-and-forget,
+ * like `useSocketCallback`; the callback also receives the concrete event name.
+ *
+ * @example
+ * useSocketPattern<Order>('order.*', (order, event) => log(event, order));
+ */
+export function useSocketPattern<T>(pattern: string, callback: PatternHandler<T>): void {
+  const socket = useSharedWebSocket();
+
+  const handler = useEffectEvent((data: T, event: string, raw?: unknown) => {
+    callback(data, event, raw);
+  });
+
+  useEffect(() => {
+    if (!socket) return;
+    return socket.onPattern<T>(pattern, handler);
+  }, [socket, pattern]);
 }

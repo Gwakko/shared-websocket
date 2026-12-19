@@ -1,6 +1,6 @@
 import { useEffect, useState, useEffectEvent } from 'react';
 import { useSharedWebSocket } from './context';
-import type { TabRole, SocketLifecycleHandlers } from '../../types';
+import type { TabRole, SocketLifecycleHandlers, SocketState, SocketStats } from '../../types';
 
 /**
  * Reactive connection status. Reports `false`/`'follower'` while the socket is
@@ -11,16 +11,19 @@ import type { TabRole, SocketLifecycleHandlers } from '../../types';
  */
 export function useSocketStatus(): {
   connected: boolean;
+  state: SocketState;
   tabRole: TabRole;
   isAuthenticated: boolean;
 } {
   const socket = useSharedWebSocket();
   const [connected, setConnected] = useState(() => socket?.connected ?? false);
+  const [state, setState] = useState<SocketState>(() => socket?.connectionState ?? 'closed');
   const [tabRole, setTabRole] = useState<TabRole>(() => socket?.tabRole ?? 'follower');
   const [isAuthenticated, setIsAuthenticated] = useState(() => socket?.isAuthenticated ?? false);
 
   const tick = useEffectEvent(() => {
     setConnected(socket?.connected ?? false);
+    setState(socket?.connectionState ?? 'closed');
     setTabRole(socket?.tabRole ?? 'follower');
     setIsAuthenticated(socket?.isAuthenticated ?? false);
   });
@@ -28,11 +31,23 @@ export function useSocketStatus(): {
   useEffect(() => {
     if (!socket) return;
     tick();
+    // Event-driven for instant updates; the interval is only a safety net.
+    const unsubs = [
+      socket.onConnect(tick),
+      socket.onDisconnect(tick),
+      socket.onReconnecting(tick),
+      socket.onReconnectFailed(tick),
+      socket.onLeaderChange(tick),
+      socket.onAuthChange(tick),
+    ];
     const interval = setInterval(tick, 1000);
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      unsubs.forEach((u) => u());
+    };
   }, [socket]);
 
-  return { connected, tabRole, isAuthenticated };
+  return { connected, state, tabRole, isAuthenticated };
 }
 
 /**
@@ -109,4 +124,29 @@ export function useSocketReconnect(): {
   });
 
   return { hasFailed, reconnect };
+}
+
+/**
+ * Diagnostic counters (`ws.stats`) as reactive state, refreshed on an interval.
+ * `null` while the socket is not ready.
+ *
+ * @example
+ * const stats = useSocketStats(2000);
+ * stats && <span>{stats.framesReceived} frames, {stats.reconnects} reconnects</span>
+ */
+export function useSocketStats(intervalMs = 1000): SocketStats | null {
+  const socket = useSharedWebSocket();
+  const [stats, setStats] = useState<SocketStats | null>(() => socket?.stats ?? null);
+
+  useEffect(() => {
+    if (!socket) {
+      setStats(null);
+      return;
+    }
+    setStats(socket.stats);
+    const interval = setInterval(() => setStats(socket.stats), intervalMs);
+    return () => clearInterval(interval);
+  }, [socket, intervalMs]);
+
+  return stats;
 }

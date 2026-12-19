@@ -1,5 +1,6 @@
 import { ref, onUnmounted, readonly, type Ref } from 'vue';
 import { useSharedWebSocket } from './plugin';
+import type { PatternHandler } from '../../types';
 
 /**
  * Subscribe to a WebSocket event.
@@ -91,5 +92,18 @@ export function useSocketCallback<T>(event: string, callback: (data: T, raw?: un
     callback(data as T, raw);
   });
 
+  onUnmounted(unsub);
+}
+
+/**
+ * Subscribe to every event matching a glob (`*` = any characters). The callback
+ * also receives the concrete event name. Unsubscribes on unmount.
+ *
+ * @example
+ * useSocketPattern<Order>('order.*', (order, event) => log(event, order));
+ */
+export function useSocketPattern<T>(pattern: string, callback: PatternHandler<T>): void {
+  const socket = useSharedWebSocket();
+  const unsub = socket.onPattern<T>(pattern, callback);
   onUnmounted(unsub);
 }

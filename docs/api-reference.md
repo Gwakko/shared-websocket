@@ -415,3 +415,17 @@ Handlers get the concrete event name as the second argument, fire in every tab
 after exact-name handlers, and are isolated from each other's exceptions.
 Matching runs against the wire event name, so a channel event arrives as
 `channel:event`.
+
+## React / Vue: status, pattern and stats hooks
+
+```tsx
+const { connected, state, tabRole } = useSocketStatus();   // updates instantly from socket events
+useSocketPattern<Order>('order.*', (order, event) => log(event, order));
+const stats = useSocketStats(2000);                        // React: SocketStats | null · Vue: Ref<SocketStats>
+```
+
+`useSocketStatus` now reacts to connect / disconnect / reconnect / leader / auth
+events immediately (the 1s poll stays as a safety net) and also returns
+`state` (`'connecting' | 'connected' | 'reconnecting' | 'closed' | 'failed'`).
+`useSocketPattern` wraps `ws.onPattern`; `useSocketStats` polls `ws.stats`.
+Available from both `@gwakko/shared-websocket/react` and `/vue`.
