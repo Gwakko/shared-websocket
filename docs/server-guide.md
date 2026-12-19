@@ -13,6 +13,7 @@ Complete server reference for integrating with Shared WebSocket clients.
 - [PHP (Laravel + Ratchet/Swoole) — Server Example](#php-laravel--ratchetswoole--server-example)
 - [Global Custom Serialization (MessagePack)](#global-custom-serialization-messagepack)
 - [Per-Event Serialization (mixed JSON + binary)](#per-event-serialization-mixed-json--binary)
+- [Server Contract for Newer Client Features](#server-contract-for-newer-client-features)
 
 ## Message Format
 
@@ -823,3 +824,76 @@ function send(ws: WebSocket, event: string, data: unknown) {
 | **Default** | `JSON.stringify` / `JSON.parse` | None (uses global) |
 | **Worker** | Edit worker template | Works automatically (main thread) |
 | **Use case** | All traffic is binary | Most is JSON, some events are binary |
+
+## Server Contract for Newer Client Features
+
+Several client options only work if the server cooperates. Everything below uses the default
+`{ event, data }` envelope; field names follow your `events` option.
+
+| Client feature | What the server must do |
+|----------------|-------------------------|
+| `request()` | Reply with a frame that **echoes the request's top-level `requestId`** and carries the result in `data` |
+| `resume` | Handle the `resume` event and replay the missed events |
+| `idempotencyField` | De-duplicate frames by that field (retries re-send the same id) |
+| `heartbeatTimeout` | Send *something* periodically (a pong or any data) |
+| `authTransport` | Read the token from the subprotocol / first frame — see [Auth transport](api-reference.md#auth-transport) |
+| `sendLimits`, `validate` | Nothing — but these are client-side guard rails; **still enforce size, rate and schema on the server** |
+
+### Request / response (`ws.request`)
+
+The client sends `{ event, data, requestId }`. Echo `requestId` back:
+
+```typescript
+socket.on('message', (raw) => {
+  const msg = JSON.parse(String(raw));
+  if (msg.event === 'user.get' && msg.requestId) {
+    const user = findUser(msg.data.id);
+    socket.send(JSON.stringify({ event: 'user.get.result', requestId: msg.requestId, data: user }));
+  }
+});
+```
+
+The reply's `event` name is up to you; matching is by `requestId`. (Servers that cannot echo it
+can still answer with a frame of the **same event name** — the oldest pending request for that
+event takes it — but concurrent requests then resolve in arrival order.)
+
+### Resume (`resume: true`)
+
+Give every outgoing event a monotonic `id` (the field name is `resume.idField`, default `id`).
+After a reconnect the client re-authenticates, re-joins channels/topics, and **then** sends:
+
+```json
+{ "event": "resume", "data": { "lastEventId": "1042" } }
+```
+
+Replay everything newer for that connection's channels/topics. Nothing is sent before the client has
+seen a first id, so a first connection never triggers it.
+
+```typescript
+if (msg.event === 'resume') {
+  for (const e of eventLog.since(msg.data.lastEventId, subscriptionsOf(socket))) {
+    socket.send(JSON.stringify(e));          // keeps its original id
+  }
+}
+```
+
+If the gap is too large to replay, send your own "resync" event so the app can reload state.
+
+### Idempotent sends (`idempotencyField: 'messageId'`)
+
+Follower tabs deliver **at least once**: after a reconnect or leader change the same frame can arrive
+twice. Remember recent ids and drop repeats:
+
+```typescript
+const seen = new LRUSet(10_000);               // any bounded set with expiry
+if (msg.messageId && seen.has(msg.messageId)) return;   // duplicate
+if (msg.messageId) seen.add(msg.messageId);
+handle(msg);
+```
+
+### Heartbeat (`heartbeatTimeout`)
+
+With `heartbeatTimeout` set the client force-reconnects when **nothing** arrives within that window,
+so the server must keep traffic flowing — answer the client's `ping` (default payload
+`{ "type": "ping" }`) or push periodic data. Set the timeout comfortably above the ping interval.
+

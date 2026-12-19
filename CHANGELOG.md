@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Server guide: contract for newer client features** (`request` echo of `requestId`, `resume`,
+  `idempotencyField`, `heartbeatTimeout`, guard rails vs. server-side enforcement).
 - **`onExpire` and `stats.expired`** — observe sends dropped by `messageTtl`. The worker protocol
   gains an `expired` message (re-copy `socket.worker.template.txt` if you use your own worker).
 - **Typed channels.** `ws.channel<ChatEvents>(name)` / `useChannel<ChatEvents>(name)` type the
