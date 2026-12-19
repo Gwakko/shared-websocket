@@ -8,6 +8,7 @@ import {
   useSharedWebSocket,
   useSocketPattern,
   useSocketStats,
+  useSocketSync,
   useSocketStatus,
 } from '../src/adapters/react';
 import { MockWebSocket } from './mocks/websocket';
@@ -19,12 +20,14 @@ interface Probe {
   stats?: ReturnType<typeof useSocketStats>;
   seen: Array<[unknown, string]>;
   ws?: SharedWebSocket | null;
+  sync?: ReturnType<typeof useSocketSync<string>>;
 }
 
 function Probe({ probe }: { probe: Probe }) {
   probe.ws = useSharedWebSocket();
   probe.status = useSocketStatus();
   probe.stats = useSocketStats(500);
+  probe.sync = useSocketSync<string>('theme', 'light');
   useSocketPattern<unknown>('order.*', (d, e) => probe.seen.push([d, e]));
   return null;
 }
@@ -91,5 +94,33 @@ describe('react adapter', () => {
       await vi.advanceTimersByTimeAsync(700);
     });
     expect(probe.stats?.framesReceived).toBe(1);
+  });
+
+  it('useSocketSync: a remote unsync() falls back to the initial value; clear() removes the key everywhere', async () => {
+    expect(probe.sync?.[0]).toBe('light');
+    await act(async () => {
+      probe.ws!.sync('theme', 'dark');
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(probe.sync?.[0]).toBe('dark');
+
+    await act(async () => {
+      probe.ws!.unsync('theme'); // as if another tab removed it
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(probe.sync?.[0]).toBe('light'); // not undefined
+    expect(probe.ws!.getSync('theme')).toBeUndefined();
+
+    await act(async () => {
+      probe.sync![1]('blue');
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(probe.ws!.getSync('theme')).toBe('blue');
+    await act(async () => {
+      probe.sync![2](); // clear()
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(probe.sync?.[0]).toBe('light');
+    expect(probe.ws!.getSync('theme')).toBeUndefined();
   });
 });

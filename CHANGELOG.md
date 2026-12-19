@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`useSocketSync` (React and Vue) after `unsync()`.** A removed key delivered `undefined` into the
+  hook's state, and in Vue the watcher then synced `undefined` back, resurrecting the key. Both now
+  fall back to the initial value, and Vue no longer re-broadcasts it. React's hook also returns a
+  third element, `clear()`, which removes the key in every tab.
 - **Typed event maps now reject a wrong payload for a declared event.** `send()`, `validate()` and
   `request()` used to fall through to the permissive any-name overload, so
   `ws.send('tick', { price: 'x' })` compiled even with `tick: { price: number }`. Undeclared names

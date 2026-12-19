@@ -1,4 +1,4 @@
-import { ref, onUnmounted, watch, type Ref } from 'vue';
+import { ref, onUnmounted, watch, nextTick, type Ref } from 'vue';
 import { useSharedWebSocket } from './plugin';
 
 /**
@@ -22,7 +22,19 @@ export function useSocketSync<T>(key: string, initialValue: T, callback?: (value
   const socket = useSharedWebSocket();
   const value = ref<T>(socket.getSync<T>(key) ?? initialValue) as Ref<T>;
 
-  const unsub = socket.onSync<T>(key, (v) => {
+  // A remote removal (unsync) resets the ref; that reset must not be synced back
+  // or it would resurrect the key in every tab.
+  let applyingRemoval = false;
+  const unsub = socket.onSync<T | undefined>(key, (v) => {
+    if (v === undefined) {
+      applyingRemoval = true;
+      value.value = initialValue;
+      void nextTick(() => {
+        applyingRemoval = false;
+      });
+      callback?.(initialValue);
+      return;
+    }
     value.value = v;
     callback?.(v);
   });
@@ -30,6 +42,7 @@ export function useSocketSync<T>(key: string, initialValue: T, callback?: (value
   watch(
     value,
     (newVal) => {
+      if (applyingRemoval) return;
       socket.sync(key, newVal);
     },
     { deep: true },

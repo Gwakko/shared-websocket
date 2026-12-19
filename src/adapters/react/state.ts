@@ -9,25 +9,30 @@ import { useSharedWebSocket } from './context';
  * While the socket is null the setter updates local state only; it broadcasts
  * once the socket is ready.
  *
+ * The third tuple element removes the key in every tab (`ws.unsync`); the hook
+ * then falls back to `initialValue` everywhere.
+ *
  * @example
- * const [cart, setCart] = useSocketSync<Cart>('cart', { items: [] });
+ * const [cart, setCart, clearCart] = useSocketSync<Cart>('cart', { items: [] });
  */
 export function useSocketSync<T>(
   key: string,
   initialValue: T,
   callback?: (value: T) => void,
-): [T, (value: T) => void] {
+): [T, (value: T) => void, () => void] {
   const socket = useSharedWebSocket();
   const [value, setValue] = useState<T>(() => socket?.getSync<T>(key) ?? initialValue);
 
-  const onSync = useEffectEvent((synced: T) => {
-    setValue(synced);
-    callback?.(synced);
+  const onSync = useEffectEvent((synced: T | undefined) => {
+    // `undefined` means the key was removed with unsync(): fall back to the initial value.
+    const next = synced === undefined ? initialValue : synced;
+    setValue(next);
+    callback?.(next);
   });
 
   useEffect(() => {
     if (!socket) return;
-    return socket.onSync<T>(key, onSync);
+    return socket.onSync<T | undefined>(key, onSync);
   }, [socket, key]);
 
   const setAndSync = useEffectEvent((newValue: T) => {
@@ -35,5 +40,10 @@ export function useSocketSync<T>(
     socket?.sync(key, newValue);
   });
 
-  return [value, setAndSync];
+  const clear = useEffectEvent(() => {
+    setValue(initialValue);
+    socket?.unsync(key);
+  });
+
+  return [value, setAndSync, clear];
 }
