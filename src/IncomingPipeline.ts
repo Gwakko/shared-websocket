@@ -23,6 +23,10 @@ export class IncomingPipeline {
   private readonly middleware: Middleware[] = [];
   private readonly deserializers = new Map<string, (data: unknown) => unknown>();
   private readonly validators = new Map<string, (data: unknown) => boolean>();
+  /** Frames that produced an envelope. */
+  framesReceived = 0;
+  /** Frames dropped by middleware, the reserved-name guard or a validator. */
+  framesDropped = 0;
   /** Called with `(event, data)` whenever a validator rejects a frame. */
   onInvalid?: (event: string, data: unknown) => void;
 
@@ -58,6 +62,7 @@ export class IncomingPipeline {
       data = mw(data);
       if (data === null) {
         this.log.debug('[SharedWS] ✗ incoming dropped by middleware', { raw });
+        this.framesDropped++;
         return null;
       }
     }
@@ -70,6 +75,7 @@ export class IncomingPipeline {
     // use this separator. A wire event containing it could fire them by name.
     if (typeof event === 'string' && event.includes(INTERNAL_KEY_PREFIX)) {
       this.log.warn('[SharedWS] ✗ incoming dropped: event name uses reserved character');
+      this.framesDropped++;
       return null;
     }
 
@@ -94,10 +100,12 @@ export class IncomingPipeline {
         } catch (e) {
           this.log.error('[SharedWS] onInvalid threw', e);
         }
+        this.framesDropped++;
         return null;
       }
     }
 
+    this.framesReceived++;
     this.log.debug('[SharedWS] ← recv', event, { data: payload, raw: data });
     return { event, data: payload, raw: data };
   }

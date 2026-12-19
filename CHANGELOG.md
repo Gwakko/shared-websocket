@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`ws.stats`** — read-only counters (frames sent/received/dropped, reconnects,
+  pending outbox, last message time, role/state) for debug panels and health checks.
 - **`sendLimits` guard for `send()`.** `maxMessageSize` (bytes) and `maxRate`
   (`{ count, per }` sliding window) make an offending call throw `SendLimitError`
   (`reason: 'size' | 'rate'`) in the calling tab, sending nothing.

@@ -14,7 +14,7 @@ import { AuthManager } from './AuthManager';
 import { TabStateSync } from './TabStateSync';
 import { PushManager, type PushConfig } from './PushManager';
 import { BUS, LIFECYCLE, WS_DEFAULTS, MESSAGE_BUS_CHANNEL, syncEventKey } from './constants';
-import type { SharedWebSocketOptions, SocketState, TabRole, Unsubscribe, EventHandler, Channel, EventProtocol, EventMap, RequestMap, RequestOptions, Logger, Middleware, FrameKind, FramePayload, ChannelAckResult, StreamOptions } from './types';
+import type { SharedWebSocketOptions, SocketState, TabRole, Unsubscribe, EventHandler, Channel, EventProtocol, EventMap, RequestMap, RequestOptions, Logger, Middleware, FrameKind, FramePayload, ChannelAckResult, StreamOptions, SocketStats } from './types';
 
 const DEFAULT_PROTOCOL: EventProtocol = {
   eventField: 'event',
@@ -127,6 +127,8 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
    * answer `connected` honestly instead of assuming the leader is fine.
    */
   private connState: SocketState = 'closed';
+  private reconnectCount = 0;
+  private lastMessageAt: number | null = null;
   /** A live lifecycle event arrived — it beats any late-joiner snapshot. */
   private connTouched = false;
   /**
@@ -424,6 +426,21 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
       case 'reconnecting': this.subs.emit(LIFECYCLE.RECONNECTING, undefined); break;
       case 'failed': this.subs.emit(LIFECYCLE.RECONNECT_FAILED, undefined); break;
     }
+  }
+
+  /** Diagnostic counters for this tab. See {@link SocketStats}. */
+  get stats(): SocketStats {
+    return {
+      role: this.tabRole,
+      state: this.connectionState,
+      framesSent: this.framePipeline.framesSent,
+      framesReceived: this.incoming.framesReceived,
+      outgoingDropped: this.framePipeline.framesDropped,
+      incomingDropped: this.incoming.framesDropped,
+      reconnects: this.reconnectCount,
+      pendingOutbox: this.outbox.size,
+      lastMessageAt: this.lastMessageAt,
+    };
   }
 
   get tabRole(): TabRole {
@@ -1147,6 +1164,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
     this.auth.startRefresh();
 
     this.socket.onMessage((raw: unknown) => {
+      this.lastMessageAt = Date.now();
       const envelope = this.incoming.process(raw);
       if (envelope) this.bus.broadcast(BUS.MESSAGE, envelope);
     });
@@ -1165,6 +1183,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
           this.bus.broadcast(BUS.LIFECYCLE, { type: 'disconnect' });
           break;
         case 'reconnecting':
+          this.reconnectCount++;
           this.bus.broadcast(BUS.LIFECYCLE, { type: 'reconnecting' });
           break;
         case 'failed':

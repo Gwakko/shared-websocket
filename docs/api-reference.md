@@ -298,3 +298,15 @@ shared socket); a rejected call sends nothing and does not use rate budget.
 Size is the UTF-8 length of text/JSON, `byteLength` of binary, `Blob.size`. It
 applies to `send()` only, not `request()` or `stream()`, and is a guard rail,
 not a substitute for server-side limits.
+
+## stats: diagnostic counters
+
+```ts
+ws.stats; // { role, state, framesSent, framesReceived, outgoingDropped,
+          //   incomingDropped, reconnects, pendingOutbox, lastMessageAt }
+```
+
+A cheap read-only snapshot for debug panels and health checks. Frame counters
+and `reconnects` describe the socket **this tab owns as leader** (they stay at
+their values when the tab is demoted and a follower reports zeros); `pendingOutbox`
+is this tab's follower sends still awaiting delivery.

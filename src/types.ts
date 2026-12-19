@@ -416,3 +416,23 @@ export interface StreamOptions {
    */
   onOverflow?: (dropped: unknown) => void;
 }
+
+/** Snapshot returned by `ws.stats`. Frame counters cover the socket this tab owns as leader. */
+export interface SocketStats {
+  role: TabRole;
+  state: SocketState;
+  /** Frames written to the socket by this tab while it was leader. */
+  framesSent: number;
+  /** Frames received from the server and delivered to tabs. */
+  framesReceived: number;
+  /** Outgoing frames dropped by frameBuilder/middleware. */
+  outgoingDropped: number;
+  /** Incoming frames dropped by middleware, the reserved-name guard or `validate()`. */
+  incomingDropped: number;
+  /** Times the leader socket entered `reconnecting`. */
+  reconnects: number;
+  /** Follower sends buffered in this tab, awaiting delivery by the leader. */
+  pendingOutbox: number;
+  /** Epoch ms of the last server frame seen by this tab as leader, or null. */
+  lastMessageAt: number | null;
+}

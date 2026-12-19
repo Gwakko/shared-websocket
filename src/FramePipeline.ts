@@ -28,6 +28,10 @@ export type TransmitResult = 'sent' | 'dropped' | 'undeliverable';
 export class FramePipeline {
   private socket: FrameSink | null = null;
   private readonly middleware: Middleware[] = [];
+  /** Frames written to the socket (monotonic, this tab's leader tenures). */
+  framesSent = 0;
+  /** Frames dropped by frameBuilder/middleware. */
+  framesDropped = 0;
 
   constructor(
     private readonly proto: EventProtocol,
@@ -74,14 +78,19 @@ export class FramePipeline {
   transmit(kind: FrameKind, payload: FramePayload): TransmitResult {
     if (!this.socket) return 'undeliverable';
     const frame = this.buildOutgoing(kind, payload);
-    if (frame === null) return 'dropped';
+    if (frame === null) {
+      this.framesDropped++;
+      return 'dropped';
+    }
     // Auth frames carry a token — never log payload or wire frame.
     if (kind === 'auth-login') {
       this.log.debug('[SharedWS] → send', kind, '(token redacted)');
     } else {
       this.log.debug('[SharedWS] → send', kind, this.frameLabel(kind, payload), { payload, frame });
     }
-    return this.socket.send(frame) === false ? 'undeliverable' : 'sent';
+    if (this.socket.send(frame) === false) return 'undeliverable';
+    this.framesSent++;
+    return 'sent';
   }
 
   /**
