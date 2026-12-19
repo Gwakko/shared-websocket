@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { SubscriptionManager } from '../src/SubscriptionManager';
 
 describe('SubscriptionManager', () => {
@@ -73,6 +73,46 @@ describe('SubscriptionManager', () => {
       for (let i = 1; i < burst.length; i++) got.push((await it.next()).value);
       ac.abort();
       expect(got).toEqual(burst);
+    });
+
+    it('onOverflow receives each dropped event (drop-oldest: evicted head)', async () => {
+      const subs = new SubscriptionManager();
+      const dropped: unknown[] = [];
+      await collect(subs, { maxQueue: 3, onOverflow: (d) => dropped.push(d) }, [1, 2, 3, 4, 5]);
+      expect(dropped).toEqual([1, 2]);
+    });
+
+    it('onOverflow receives each dropped event (drop-newest: the incoming one)', async () => {
+      const subs = new SubscriptionManager();
+      const dropped: unknown[] = [];
+      await collect(subs, { maxQueue: 3, overflow: 'drop-newest', onOverflow: (d) => dropped.push(d) }, [1, 2, 3, 4, 5]);
+      expect(dropped).toEqual([4, 5]);
+    });
+
+    it('onOverflow is not called when nothing is dropped', async () => {
+      const subs = new SubscriptionManager();
+      const dropped: unknown[] = [];
+      await collect(subs, { maxQueue: 10, onOverflow: (d) => dropped.push(d) }, [1, 2, 3]);
+      expect(dropped).toEqual([]);
+    });
+
+    it('a throwing onOverflow is reported and does not break the stream', async () => {
+      const reported: unknown[] = [];
+      vi.stubGlobal('reportError', (e: unknown) => reported.push(e));
+      try {
+        const subs = new SubscriptionManager();
+        const got = await collect(subs, { maxQueue: 2, onOverflow: () => { throw new Error('boom'); } }, [1, 2, 3, 4]);
+        expect(got).toEqual([3, 4]);
+        expect(reported).toHaveLength(2);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('rejects a non-function onOverflow eagerly', () => {
+      const subs = new SubscriptionManager();
+      // @ts-expect-error not a function
+      expect(() => subs.stream('e', undefined, { maxQueue: 1, onOverflow: 'x' })).toThrow(TypeError);
     });
 
     it('rejects invalid options eagerly (at call time)', () => {

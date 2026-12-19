@@ -1,5 +1,6 @@
 import { callAll } from './utils/safe';
 import './utils/disposable';
+import { reportHandlerError } from './utils/safe';
 import type { EventHandler, StreamOptions, Unsubscribe } from './types';
 
 export class SubscriptionManager implements Disposable {
@@ -67,7 +68,11 @@ export class SubscriptionManager implements Disposable {
     if (overflow !== 'drop-oldest' && overflow !== 'drop-newest') {
       throw new RangeError(`stream: overflow must be 'drop-oldest' or 'drop-newest', got ${String(overflow)}`);
     }
-    return this.streamImpl(event, signal, maxQueue ?? Infinity, overflow);
+    const onOverflow = options?.onOverflow;
+    if (onOverflow !== undefined && typeof onOverflow !== 'function') {
+      throw new TypeError('stream: onOverflow must be a function');
+    }
+    return this.streamImpl(event, signal, maxQueue ?? Infinity, overflow, onOverflow);
   }
 
   private async *streamImpl(
@@ -75,6 +80,7 @@ export class SubscriptionManager implements Disposable {
     signal: AbortSignal | undefined,
     maxQueue: number,
     overflow: 'drop-oldest' | 'drop-newest',
+    onOverflow: ((dropped: unknown) => void) | undefined,
   ): AsyncGenerator<unknown> {
     // Already aborted: nothing to wait for (the 'abort' event would never fire
     // again, so the loop below would block forever).
@@ -85,8 +91,13 @@ export class SubscriptionManager implements Disposable {
 
     const unsub = this.on(event, (data) => {
       if (queue.length >= maxQueue) {
-        if (overflow === 'drop-newest') return; // consumer is behind: discard the incoming event
-        queue.shift(); // drop-oldest: make room for the fresh one
+        // drop-newest: discard the incoming event; drop-oldest: evict the head
+        // to make room for the fresh one.
+        const dropped = overflow === 'drop-newest' ? data : queue.shift();
+        if (onOverflow) {
+          try { onOverflow(dropped); } catch (err) { reportHandlerError(err); }
+        }
+        if (overflow === 'drop-newest') return;
       }
       queue.push(data);
       resolve?.();

@@ -979,9 +979,18 @@ for await (const job of ws.stream('jobs', signal, { maxQueue: 100, overflow: 'dr
 |--------|---------|---------|
 | `maxQueue` | unbounded | Max buffered events; positive integer, otherwise `RangeError` is thrown immediately |
 | `overflow` | `'drop-oldest'` | `'drop-oldest'` keeps the freshest events, `'drop-newest'` keeps the earliest |
+| `onOverflow` | — | `(dropped) => void`, called with every discarded event; errors it throws are reported, never break the stream |
 
-Dropped events are discarded silently — use a cap only for streams where losing
-intermediate events is acceptable. `Channel.stream()` accepts the same options.
+Without `onOverflow`, dropped events are discarded silently — use a cap only for
+streams where losing intermediate events is acceptable, and add the callback to
+count or log drops:
+
+```typescript
+let dropped = 0;
+ws.stream('trading.tick', signal, { maxQueue: 50, onOverflow: () => { dropped++; } });
+```
+
+`Channel.stream()` accepts the same options.
 
 ```tsx
 // React — ❌ leaks on unmount: nothing aborts the stream

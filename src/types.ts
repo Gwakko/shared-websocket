@@ -363,4 +363,11 @@ export interface StreamOptions {
    * - `'drop-newest'` — keep the earliest events (ordered work where the head matters)
    */
   overflow?: 'drop-oldest' | 'drop-newest';
+  /**
+   * Called synchronously with each event discarded because the buffer was full
+   * (the evicted old event for `'drop-oldest'`, the incoming one for
+   * `'drop-newest'`). Use it to count/log drops. Errors it throws are reported
+   * via `reportError` and never affect the stream. Ignored without `maxQueue`.
+   */
+  onOverflow?: (dropped: unknown) => void;
 }
