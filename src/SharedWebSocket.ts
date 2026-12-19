@@ -1,5 +1,6 @@
 import './utils/disposable';
 import { generateId } from './utils/id';
+import { callAll } from './utils/safe';
 import { SendLimiter } from './utils/sendLimits';
 import { SyncPersistence } from './utils/syncPersistence';
 import { MessageBus, abortReason } from './MessageBus';
@@ -15,7 +16,7 @@ import { AuthManager } from './AuthManager';
 import { TabStateSync } from './TabStateSync';
 import { PushManager, type PushConfig } from './PushManager';
 import { BUS, LIFECYCLE, WS_DEFAULTS, MESSAGE_BUS_CHANNEL, syncEventKey } from './constants';
-import type { SharedWebSocketOptions, SocketState, TabRole, Unsubscribe, EventHandler, Channel, EventProtocol, EventMap, RequestMap, RequestOptions, WaitForOptions, Logger, Middleware, FrameKind, FramePayload, ChannelAckResult, StreamOptions, SocketStats } from './types';
+import type { SharedWebSocketOptions, SocketState, TabRole, Unsubscribe, EventHandler, Channel, EventProtocol, EventMap, RequestMap, RequestOptions, WaitForOptions, OnOptions, Logger, Middleware, FrameKind, FramePayload, ChannelAckResult, StreamOptions, SocketStats } from './types';
 
 const DEFAULT_PROTOCOL: EventProtocol = {
   eventField: 'event',
@@ -81,6 +82,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
   private subs = new SubscriptionManager();
   private syncStore = new Map<string, unknown>();
   private _lastEventId: string | null = null;
+  private readonly lastValues = new Map<string, { data: unknown; raw: unknown }>();
   private readonly syncPersistence: SyncPersistence | null;
   private tabId: string;
   private cleanups: Unsubscribe[] = [];
@@ -247,6 +249,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
     this.cleanups.push(
       this.bus.subscribe<{ event: string; data: unknown; raw?: unknown }>(BUS.MESSAGE, (msg) => {
         this.trackEventId(msg.raw);
+        this.rememberLatest(msg.event, msg.data, msg.raw);
         // Bare emit — fires any handler registered with the literal event name
         this.subs.emit(msg.event, msg.data, msg.raw);
 
@@ -695,11 +698,34 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
    *   raw.kind;  // discriminator
    * });
    */
-  on<K extends string & keyof TEvents>(event: K, handler: EventHandler<TEvents[K]>): Unsubscribe;
-  on(event: string, handler: EventHandler<unknown>): Unsubscribe;
+  on<K extends string & keyof TEvents>(event: K, handler: EventHandler<TEvents[K]>, options?: OnOptions): Unsubscribe;
+  on(event: string, handler: EventHandler<unknown>, options?: OnOptions): Unsubscribe;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  on(event: string, handler: (data: any, raw?: unknown) => void): Unsubscribe {
-    return this.subs.on(event, handler);
+  on(event: string, handler: (data: any, raw?: unknown) => void, options?: OnOptions): Unsubscribe {
+    const unsub = this.subs.on(event, handler);
+    if (options?.replay) {
+      const last = this.lastValues.get(event);
+      if (last) callAll(new Set([handler as (...a: unknown[]) => void]), last.data, last.raw);
+    }
+    return unsub;
+  }
+
+  /**
+   * Last payload received for `event` (needs the `keepLast` option), or
+   * `undefined` if none arrived yet.
+   */
+  latest<K extends string & keyof TEvents>(event: K): TEvents[K] | undefined;
+  latest<T = unknown>(event: string): T | undefined;
+  latest(event: string): unknown {
+    return this.lastValues.get(event)?.data;
+  }
+
+  private rememberLatest(event: string, data: unknown, raw: unknown): void {
+    const keep = this.options.keepLast;
+    if (!keep || (Array.isArray(keep) && !keep.includes(event))) return;
+    this.lastValues.delete(event); // re-insert so Map order tracks recency
+    this.lastValues.set(event, { data, raw });
+    if (this.lastValues.size > 200) this.lastValues.delete(this.lastValues.keys().next().value as string);
   }
 
   once<K extends string & keyof TEvents>(event: K, handler: EventHandler<TEvents[K]>): Unsubscribe;
@@ -1380,6 +1406,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
     this.subs[Symbol.dispose]();
     this.bus[Symbol.dispose]();
     this.syncStore.clear();
+    this.lastValues.clear();
     this.rawFrameListeners.clear();
   }
 }

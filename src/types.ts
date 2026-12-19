@@ -40,6 +40,12 @@ export interface SendLimits {
   maxRate?: { count: number; per: number };
 }
 
+/** Options for `on()`. */
+export interface OnOptions {
+  /** Also call the handler right away with the last payload of this event (needs `keepLast`). */
+  replay?: boolean;
+}
+
 /** Options for `waitFor()`. */
 export interface WaitForOptions<T = unknown> {
   /** Reject with a timeout error after this many ms (default: wait forever). */
@@ -280,6 +286,13 @@ export interface SharedWebSocketOptions<TEvents extends EventMap = EventMap> {
    * `extras` under the same name wins.
    */
   idempotencyField?: string;
+  /**
+   * Remember the last payload of incoming events so late consumers can read it
+   * with `latest(event)` or `on(event, fn, { replay: true })`. `true` keeps every
+   * event name (at most 200, oldest evicted); an array keeps only those names.
+   * Held per tab, in memory. Default: off.
+   */
+  keepLast?: boolean | string[];
   /**
    * Resume the stream after a reconnect or leader handover. Every tab tracks
    * the last event id it saw (`resume.idField` on incoming frames); when the

@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`keepLast`, `latest(event)` and `on(event, fn, { replay: true })`** — remember the last
+  payload of incoming events so late consumers can read it or get it replayed.
 - **`waitFor(event, { timeout, signal, filter })`** — promise for the next matching event,
   with timeout/abort support and no leaked listeners.
 - **`resume`** — tabs track the last server event id (`ws.lastEventId`); after a reconnect or

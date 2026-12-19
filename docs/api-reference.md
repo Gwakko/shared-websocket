@@ -378,3 +378,16 @@ const done = await ws.waitFor('order.done', { filter: (o) => o.id === id, signal
 Resolves with the first matching event's payload (in any tab). Rejects on
 `timeout`, on `signal` abort (`signal.reason`, `AbortError` by default) and when
 `filter` throws. The listener is always removed, so nothing leaks.
+
+## keepLast: latest value and replay for late handlers
+
+```ts
+const ws = new SharedWebSocket<Events>(url, { keepLast: ['trading.tick'] }); // or true
+ws.latest('trading.tick');                                  // last payload or undefined
+ws.on('trading.tick', render, { replay: true });            // render(last) now, then live
+```
+
+Handy when a component mounts after the event already arrived (a
+`BehaviorSubject`-like read). The cache lives in each tab's memory (all tabs
+receive every event, so each fills its own); `true` keeps at most 200 distinct
+event names. It starts empty in a tab opened later.
