@@ -84,18 +84,5 @@ describe('request() AbortSignal', () => {
   });
 });
 
-describe('request() typed pairs', () => {
-  it('infers response type from the request map', () => {
-    type Reqs = { 'user.get': { data: { id: number }; response: { name: string } } };
-    const ws = new SharedWebSocket<Record<string, unknown>, Reqs>('wss://x');
-    const typed = async () => {
-      const r = await ws.request('user.get', { id: 1 });
-      const name: string = r.name;
-      // @ts-expect-error wrong payload
-      void ws.request('user.get', { id: 'x' });
-      return name;
-    };
-    void typed;
-    expect(true).toBe(true);
-  });
-});
+// Type-level checks for request()/send()/channel() live in types-test/ (run by `npm run typecheck`);
+// vitest does not type-check, so @ts-expect-error assertions would be meaningless here.

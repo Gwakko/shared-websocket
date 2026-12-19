@@ -1,7 +1,7 @@
 {
   "name": "@gwakko/shared-websocket",
   "version": "0.21.0",
-  "description": "Share ONE WebSocket connection across browser tabs — leader election, BroadcastChannel sync, optional Web Worker",
+  "description": "Share ONE WebSocket connection across browser tabs \u2014 leader election, BroadcastChannel sync, optional Web Worker",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
@@ -59,7 +59,7 @@
     "build": "tsup && tsc -p tsconfig.build.json",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.typetest.json",
     "prepublishOnly": "npm run build",
     "test:e2e": "npm run build && playwright test"
   },

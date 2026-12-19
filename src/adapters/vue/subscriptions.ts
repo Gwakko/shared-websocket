@@ -1,5 +1,6 @@
 import { onUnmounted } from 'vue';
 import { useSharedWebSocket } from './plugin';
+import type { EventMap } from '../../types';
 
 /**
  * Subscribe to a private channel. Auto-joins on mount, leaves on unmount.
@@ -9,9 +10,9 @@ import { useSharedWebSocket } from './plugin';
  * // Listen via useSocketEvent('chat:room_123:message')
  * // Send via chat.send('message', { text: 'Hello' })
  */
-export function useChannel(name: string, options?: { auth?: boolean }) {
+export function useChannel<TChannelEvents extends EventMap = EventMap>(name: string, options?: { auth?: boolean }) {
   const socket = useSharedWebSocket();
-  const channel = socket.channel(name, options);
+  const channel = socket.channel<TChannelEvents>(name, options);
 
   onUnmounted(() => channel.leave());
 

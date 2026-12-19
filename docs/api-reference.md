@@ -429,3 +429,21 @@ events immediately (the 1s poll stays as a safety net) and also returns
 `state` (`'connecting' | 'connected' | 'reconnecting' | 'closed' | 'failed'`).
 `useSocketPattern` wraps `ws.onPattern`; `useSocketStats` polls `ws.stats`.
 Available from both `@gwakko/shared-websocket/react` and `/vue`.
+
+## Typed channels and stricter typed maps
+
+```ts
+type ChatEvents = { message: { text: string }; typing: { userId: string } };
+const chat = ws.channel<ChatEvents>('chat:1');
+chat.send('message', { text: 'hi' });         // payload checked
+chat.on('typing', (t) => t.userId);           // handler typed
+```
+
+`Channel<TEvents>` is generic (default: untyped, as before); `useChannel<T>()`
+in the React and Vue adapters takes the same parameter.
+
+When an event name is **declared** in `SharedWebSocket<Events, Requests>`, a wrong
+payload is now a compile error for `send()`, `validate()` and `request()`.
+Previously the permissive "any name" overload silently accepted it. Names you did
+not declare, and untyped instances, still accept anything. Type-level regression
+checks live in `types-test/` and run with `npm run typecheck`.

@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Typed channels.** `ws.channel<ChatEvents>(name)` / `useChannel<ChatEvents>(name)` type the
+  channel's `on` / `once` / `send` / `stream` per event. Untyped use is unchanged.
+- **Type-level tests** (`types-test/`, run by `npm run typecheck` and CI).
 - **React and Vue hooks for the newer APIs.** `useSocketPattern` (glob subscriptions) and
   `useSocketStats` (`ws.stats`) in both adapters; `useSocketStatus` now also returns `state`, and
   updates from socket events immediately instead of waiting for its 1s poll. The adapters now have
@@ -20,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Typed event maps now reject a wrong payload for a declared event.** `send()`, `validate()` and
+  `request()` used to fall through to the permissive any-name overload, so
+  `ws.send('tick', { price: 'x' })` compiled even with `tick: { price: number }`. Undeclared names
+  and untyped instances still accept anything. This can surface existing mistakes as compile errors.
 - **`connect()` after `disconnect()` no longer silently does nothing.** `disconnect()` disposes the
   instance; a later `connect()` used to resolve while leaving a connection-less "follower". It now
   rejects with a clear error asking for a new instance.

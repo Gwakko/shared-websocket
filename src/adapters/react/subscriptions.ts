@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useSharedWebSocket } from './context';
-import type { Channel } from '../../types';
+import type { Channel, EventMap } from '../../types';
 
 /**
  * Subscribe to a private channel. Joins once the socket is ready, leaves on
@@ -11,13 +11,16 @@ import type { Channel } from '../../types';
  * const message = useSocketEvent('chat:room_123:message');
  * chat?.send('message', { text: 'Hello' });
  */
-export function useChannel(name: string, options?: { auth?: boolean }): Channel | null {
+export function useChannel<TChannelEvents extends EventMap = EventMap>(
+  name: string,
+  options?: { auth?: boolean },
+): Channel<TChannelEvents> | null {
   const socket = useSharedWebSocket();
-  const [channel, setChannel] = useState<Channel | null>(null);
+  const [channel, setChannel] = useState<Channel<TChannelEvents> | null>(null);
 
   useEffect(() => {
     if (!socket) return;
-    const ch = socket.channel(name, options);
+    const ch = socket.channel<TChannelEvents>(name, options);
     setChannel(ch);
     return () => {
       ch.leave();

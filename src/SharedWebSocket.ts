@@ -16,7 +16,7 @@ import { AuthManager } from './AuthManager';
 import { TabStateSync } from './TabStateSync';
 import { PushManager, type PushConfig } from './PushManager';
 import { BUS, LIFECYCLE, WS_DEFAULTS, MESSAGE_BUS_CHANNEL, syncEventKey } from './constants';
-import type { SharedWebSocketOptions, SocketState, TabRole, Unsubscribe, EventHandler, Channel, EventProtocol, EventMap, RequestMap, RequestOptions, WaitForOptions, WhenConnectedOptions, OnOptions, PatternHandler, Logger, Middleware, FrameKind, FramePayload, ChannelAckResult, StreamOptions, SocketStats } from './types';
+import type { SharedWebSocketOptions, SocketState, TabRole, Unsubscribe, EventHandler, Channel, EventProtocol, EventMap, RequestMap, RequestOptions, WaitForOptions, WhenConnectedOptions, OnOptions, PatternHandler, LooseFor, Logger, Middleware, FrameKind, FramePayload, ChannelAckResult, StreamOptions, SocketStats } from './types';
 
 const DEFAULT_PROTOCOL: EventProtocol = {
   eventField: 'event',
@@ -739,7 +739,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
    * ws.validate('trading.tick', (d): d is Tick => typeof (d as Tick)?.price === 'number');
    */
   validate<K extends keyof TEvents & string>(event: K, fn: (data: unknown) => data is TEvents[K]): this;
-  validate(event: string, fn: (data: unknown) => boolean): this;
+  validate<K extends string>(event: K, fn: LooseFor<TEvents, K, (data: unknown) => boolean>): this;
   validate(event: string, fn: (data: unknown) => boolean): this {
     this.incoming.validator(event, fn);
     return this;
@@ -910,7 +910,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
    * //   }
    */
   send<K extends string & keyof TEvents>(event: K, data: TEvents[K], extras?: Record<string, unknown>): void;
-  send(event: string, data: unknown, extras?: Record<string, unknown>): void;
+  send<K extends string>(event: K, data: LooseFor<TEvents, K, unknown>, extras?: Record<string, unknown>): void;
   send(event: string, data: unknown, extras?: Record<string, unknown>): void {
     this.assertExtrasReserved(extras);
     this.sendLimiter?.check(event, data);
@@ -950,7 +950,11 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
     data: TRequests[K]['data'],
     options?: number | RequestOptions,
   ): Promise<TRequests[K]['response']>;
-  request<T = unknown>(event: string, data: unknown, options?: number | RequestOptions): Promise<T>;
+  request<T = unknown, K extends string = string>(
+    event: K,
+    data: LooseFor<TRequests, K, unknown>,
+    options?: number | RequestOptions,
+  ): Promise<T>;
   async request(event: string, data: unknown, options?: number | RequestOptions): Promise<unknown> {
     const opts: RequestOptions = typeof options === 'number' ? { timeout: options } : (options ?? {});
     const timeout = opts.timeout ?? WS_DEFAULTS.REQUEST_TIMEOUT;
@@ -1073,7 +1077,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
    * const notifications = ws.channel(`tenant:${tenantId}:notifications`);
    * notifications.on('alert', (alert) => showToast(alert));
    */
-  channel(name: string, options?: { auth?: boolean }): Channel {
+  channel<TChannelEvents extends EventMap = EventMap>(name: string, options?: { auth?: boolean }): Channel<TChannelEvents> {
     // Set up the ack matcher BEFORE dispatching so we don't miss a fast
     // server response. With no matcher configured, ready resolves
     // synchronously on the next microtask after dispatch.
@@ -1170,7 +1174,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
       this.auth.registerAuthChannel(name, ch);
     }
 
-    return ch;
+    return ch as unknown as Channel<TChannelEvents>;
   }
 
   // ─── Topics ──────────────────────────────────────────

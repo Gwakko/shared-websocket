@@ -11,6 +11,14 @@ export type EventHandler<T = unknown> = (data: T, raw?: unknown) => void;
 /** Type-safe event map. Keys are event names, values are payload types. */
 export type EventMap = Record<string, unknown>;
 
+/**
+ * Payload type for the permissive "untyped name" overloads: `V` when the map is
+ * open (the default) or the event name is not declared, `never` for a DECLARED
+ * name, so a wrong payload for a known event is an error instead of silently
+ * matching the loose overload.
+ */
+export type LooseFor<TMap, K extends string, V> = string extends keyof TMap ? V : K extends keyof TMap ? never : V;
+
 /** Maps a request event name to its payload and response types. */
 export type RequestMap = Record<string, { data: unknown; response: unknown }>;
 
@@ -479,7 +487,11 @@ export interface SocketLifecycleHandlers {
 export type ChannelAckResult = 'ok' | 'reject' | 'pending';
 
 /** Scoped channel handle for private/topic-based subscriptions. */
-export interface Channel {
+/**
+ * A channel handle. Pass an event map to type its events:
+ * `ws.channel<{ message: Msg; typing: { userId: string } }>('chat:1')`.
+ */
+export interface Channel<TEvents extends EventMap = EventMap> {
   readonly name: string;
   /**
    * Resolves once the server has accepted the subscription. By default
@@ -491,9 +503,13 @@ export interface Channel {
    * called before the ack arrives.
    */
   readonly ready: Promise<void>;
+  on<K extends string & keyof TEvents>(event: K, handler: EventHandler<TEvents[K]>): Unsubscribe;
   on(event: string, handler: EventHandler): Unsubscribe;
+  once<K extends string & keyof TEvents>(event: K, handler: EventHandler<TEvents[K]>): Unsubscribe;
   once(event: string, handler: EventHandler): Unsubscribe;
-  send(event: string, data: unknown): void;
+  send<K extends string & keyof TEvents>(event: K, data: TEvents[K]): void;
+  send<K extends string>(event: K, data: LooseFor<TEvents, K, unknown>): void;
+  stream<K extends string & keyof TEvents>(event: K, signal?: AbortSignal, options?: StreamOptions): AsyncGenerator<TEvents[K]>;
   stream(event: string, signal?: AbortSignal, options?: StreamOptions): AsyncGenerator<unknown>;
   leave(): void;
 }
