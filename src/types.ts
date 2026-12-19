@@ -14,6 +14,16 @@ export type EventMap = Record<string, unknown>;
 /** Maps a request event name to its payload and response types. */
 export type RequestMap = Record<string, { data: unknown; response: unknown }>;
 
+/** Options for persisting `sync()` values across reloads / full browser restarts. */
+export interface SyncPersistOptions {
+  /** Storage key for the single JSON blob (default `'shared-ws:sync'`). */
+  storageKey?: string;
+  /** Only persist these sync keys (default: all). Do NOT persist secrets. */
+  keys?: string[];
+  /** Storage backend (default `localStorage`). */
+  storage?: Pick<Storage, 'getItem' | 'setItem'>;
+}
+
 /** Client-side guard rails for `send()` (per tab). */
 export interface SendLimits {
   /** Max payload size in bytes (UTF-8 of text/JSON, byteLength of binary, Blob.size). */
@@ -252,6 +262,12 @@ export interface SharedWebSocketOptions<TEvents extends EventMap = EventMap> {
    * `extras` under the same name wins.
    */
   idempotencyField?: string;
+  /**
+   * Persist `sync()` values (JSON) so they survive a reload and a time when no
+   * tab is open. Restored values are seeded before listeners attach; live tabs'
+   * values still win via the late-joiner snapshot. Default: off.
+   */
+  syncPersist?: boolean | SyncPersistOptions;
   /** Called when an incoming frame is dropped by a `validate()` rule. */
   onInvalid?: (event: string, data: unknown) => void;
   /**

@@ -1,6 +1,7 @@
 import './utils/disposable';
 import { generateId } from './utils/id';
 import { SendLimiter } from './utils/sendLimits';
+import { SyncPersistence } from './utils/syncPersistence';
 import { MessageBus, abortReason } from './MessageBus';
 import { TabCoordinator } from './TabCoordinator';
 import { SharedSocket } from './SharedSocket';
@@ -79,6 +80,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
   private socket: SocketAdapter | null = null;
   private subs = new SubscriptionManager();
   private syncStore = new Map<string, unknown>();
+  private readonly syncPersistence: SyncPersistence | null;
   private tabId: string;
   private cleanups: Unsubscribe[] = [];
   /** Removes all DOM (document/window) listeners at once on dispose. */
@@ -162,6 +164,10 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
     this.framePipeline = new FramePipeline(this.proto, this.log);
     this.incoming = new IncomingPipeline(this.proto, this.log);
     this.incoming.onInvalid = options?.onInvalid;
+    this.syncPersistence = options.syncPersist
+      ? new SyncPersistence(options.syncPersist === true ? {} : options.syncPersist)
+      : null;
+    for (const [k, v] of this.syncPersistence?.load() ?? []) this.syncStore.set(k, v);
     this.sendLimiter = options.sendLimits ? new SendLimiter(options.sendLimits) : null;
     this.outbox = new Outbox(
       this.bus,
@@ -297,9 +303,16 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
 
     // Sync across tabs
     this.cleanups.push(
-      this.bus.subscribe<{ key: string; value: unknown }>(BUS.SYNC, (msg) => {
+      this.bus.subscribe<{ key: string; value?: unknown; deleted?: boolean }>(BUS.SYNC, (msg) => {
         this.tabState.noteLiveSync(msg.key); // live value beats a late-joiner snapshot
+        if (msg.deleted) {
+          this.syncStore.delete(msg.key);
+          this.syncPersistence?.delete(msg.key);
+          this.subs.emit(syncEventKey(msg.key), undefined);
+          return;
+        }
         this.syncStore.set(msg.key, msg.value);
+        this.syncPersistence?.set(msg.key, msg.value);
         this.subs.emit(syncEventKey(msg.key), msg.value);
       }),
     );
@@ -859,6 +872,15 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
   sync<T>(key: string, value: T): void {
     this.syncStore.set(key, value);
     this.bus.broadcast(BUS.SYNC, { key, value });
+  }
+
+  /**
+   * Remove a synced key in every tab (and from persisted storage). `onSync`
+   * listeners are called with `undefined`. Late-opened tabs won't see the key.
+   */
+  unsync(key: string): void {
+    this.syncStore.delete(key);
+    this.bus.broadcast(BUS.SYNC, { key, deleted: true });
   }
 
   getSync<T>(key: string): T | undefined {

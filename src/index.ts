@@ -29,6 +29,7 @@ export type {
   RequestMap,
   RequestOptions,
   SendLimits,
+  SyncPersistOptions,
   SocketStats,
   Logger,
   Middleware,

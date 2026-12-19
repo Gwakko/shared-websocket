@@ -1666,3 +1666,18 @@ ws.on('$auth:revoked', (data) => {
 | `$auth:revoked` | Server → Client | Token expired, user kicked | `{ "reason": "..." }` |
 
 > **Note:** These event names are configurable via `events` option: `events: { authLogin: 'auth.login', authLogout: 'auth.logout', authRevoked: 'auth.kicked' }`
+
+## Sync: deleting and persisting keys
+
+```ts
+ws.unsync('cart');            // removes the key in every tab; onSync listeners get undefined
+new SharedWebSocket(url, { syncPersist: true });                       // all sync() keys → localStorage
+new SharedWebSocket(url, { syncPersist: { keys: ['theme', 'cart'] } }); // only these
+```
+
+With `syncPersist`, `sync()` values survive a reload and a time when no tab is
+open. Restored values are available through `getSync()` right after
+construction; if other tabs are open their live values win (late-joiner
+snapshot). Values are stored as JSON under `shared-ws:sync` (`storageKey`,
+`storage` are configurable); corrupt or blocked storage is ignored. Do not
+persist secrets — use the `keys` allow-list.

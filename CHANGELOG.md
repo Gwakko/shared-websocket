@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`unsync(key)` and `syncPersist`.** `unsync` deletes a synced key in every tab (and
+  for late-joiners); the opt-in `syncPersist` stores `sync()` values in `localStorage`
+  (or a custom storage, with a `keys` allow-list) so they survive reloads.
 - **Multi-tab e2e tests** (Playwright, real Chromium): one shared socket across tabs,
   event fan-out, and `leaderLock` failover after an abrupt leader exit. Run with
   `npm run test:e2e`; also a CI job.
