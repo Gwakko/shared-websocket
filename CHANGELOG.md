@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`onPattern(glob, handler)`** — subscribe to every event matching a glob such as `order.*`;
   the handler receives `(data, event, raw)`.
 
+### Fixed
+
+- **`connect()` after `disconnect()` no longer silently does nothing.** `disconnect()` disposes the
+  instance; a later `connect()` used to resolve while leaving a connection-less "follower". It now
+  rejects with a clear error asking for a new instance.
+
 ## [0.21.0] - 2026-12-19
 
 ### Added

@@ -32,7 +32,7 @@ Complete reference for all methods, options, hooks, and composables.
 | `authenticate(token)` | Runtime auth on existing connection |
 | `deauthenticate()` | Logout, auto-leave auth channels/topics |
 | `onAuthChange(fn)` | Listen for auth state changes |
-| `disconnect()` | Close connection and cleanup |
+| `disconnect()` | Close connection and dispose the instance for good (create a new `SharedWebSocket` to connect again; `connect()` on it rejects) |
 | `[Symbol.dispose]()` | Cleanup (also called by `disconnect`) |
 
 ## withSocket()

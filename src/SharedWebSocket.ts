@@ -534,6 +534,12 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
 
   /** Start leader election and connect. */
   async connect(): Promise<void> {
+    // disconnect() disposes the instance for good; elect() on a disposed
+    // coordinator is a silent no-op that leaves the tab a connection-less
+    // "follower" — fail loudly instead.
+    if (this.disposed) {
+      throw new Error('SharedWebSocket.connect: this instance was disconnected; create a new SharedWebSocket');
+    }
     await this.coordinator.elect();
   }
 
