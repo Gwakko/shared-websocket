@@ -46,14 +46,31 @@ export class MessageBus implements Disposable {
     this.handleMessage(msg);
   }
 
-  async request<T, R>(topic: string, data: T, timeout = 5000): Promise<R> {
+  async request<T, R>(topic: string, data: T, timeout = 5000, signal?: AbortSignal): Promise<R> {
+    if (signal?.aborted) throw abortReason(signal);
     const msg = this.createMessage(topic, 'request', data);
     return new Promise<R>((resolve, reject) => {
+      const onAbort = () => {
+        const p = this.pendingRequests.get(msg.id);
+        if (!p) return;
+        clearTimeout(p.timer);
+        this.pendingRequests.delete(msg.id);
+        reject(abortReason(signal!));
+      };
       const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort);
         this.pendingRequests.delete(msg.id);
         reject(new Error(`MessageBus.request: timeout for topic "${topic}"`));
       }, timeout);
-      this.pendingRequests.set(msg.id, { resolve: resolve as (v: unknown) => void, reject, timer });
+      this.pendingRequests.set(msg.id, {
+        resolve: ((v: unknown) => {
+          signal?.removeEventListener('abort', onAbort);
+          (resolve as (v: unknown) => void)(v);
+        }),
+        reject,
+        timer,
+      });
+      signal?.addEventListener('abort', onAbort, { once: true });
       this.channel.postMessage(msg);
     });
   }
@@ -115,4 +132,9 @@ export class MessageBus implements Disposable {
     this.listeners.clear();
     this.channel.close();
   }
+}
+
+/** The reason an AbortSignal fired, or a standard AbortError. */
+export function abortReason(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException('Aborted', 'AbortError');
 }

@@ -25,7 +25,7 @@ Complete reference for all methods, options, hooks, and composables.
 | `requestNotificationPermission()` | Ask for native-notification permission — call from a click handler; `push()` no longer prompts by itself |
 | `stream(event, signal?, options?)` | AsyncGenerator for consuming events. `options.maxQueue` / `options.overflow` bound the buffer for slow consumers |
 | `send(event, data)` | Send to server (routed through leader) |
-| `request(event, data, timeout?)` | Request/response via server |
+| `request(event, data, options?)` | Request/response via server. `options` is a timeout in ms or `{ timeout?, signal? }` (`AbortSignal`) |
 | `sync(key, value)` | Sync state across tabs (no server) |
 | `getSync(key)` | Get synced value |
 | `onSync(key, fn)` | Listen for sync changes |
@@ -250,3 +250,24 @@ All composables accept an **optional callback** — same pattern as React hooks.
 | `useSocketCallback<T>(event, cb)` | — | Fire-and-forget |
 | `useSocketAuth()` | `{ isAuthenticated, authenticate, deauthenticate }` | — |
 | `useSocketStatus()` | `{ connected, tabRole, isAuthenticated }` | — |
+
+## request(): cancellation and typed pairs
+
+```ts
+const ac = new AbortController();
+const user = await ws.request('user.get', { id: 1 }, { timeout: 3000, signal: ac.signal });
+ac.abort(); // pending request rejects with signal.reason (AbortError by default)
+```
+
+An already-aborted signal rejects immediately and sends nothing. Aborting only
+stops *waiting*: no cancel frame is sent, and a late server response is ignored.
+
+Declare request/response pairs as the second generic to type `request()`:
+
+```ts
+type Requests = { 'user.get': { data: { id: number }; response: { name: string } } };
+const ws = new SharedWebSocket<Events, Requests>(url);
+const { name } = await ws.request('user.get', { id: 1 }); // typed
+```
+
+Event names not in the map still work via `request<T>(event, data)`.

@@ -11,6 +11,17 @@ export type EventHandler<T = unknown> = (data: T, raw?: unknown) => void;
 /** Type-safe event map. Keys are event names, values are payload types. */
 export type EventMap = Record<string, unknown>;
 
+/** Maps a request event name to its payload and response types. */
+export type RequestMap = Record<string, { data: unknown; response: unknown }>;
+
+/** Options for `request()`. A bare number is still accepted as the timeout. */
+export interface RequestOptions {
+  /** Timeout in ms (default 10s). */
+  timeout?: number;
+  /** Abort the request: the promise rejects with `signal.reason` (AbortError by default). */
+  signal?: AbortSignal;
+}
+
 export interface BusMessage {
   id: string;
   source: string;

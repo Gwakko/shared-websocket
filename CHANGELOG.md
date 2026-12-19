@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`request()` accepts an `AbortSignal` and typed pairs.** The third argument may be
+  `{ timeout?, signal? }` (a plain number still works). Abort rejects with
+  `signal.reason`, cleans up timers/listeners on leader and follower, and sends
+  nothing if already aborted. New second generic `SharedWebSocket<Events, Requests>`
+  types `request()` payload/response per event; exports `RequestMap`, `RequestOptions`.
 - **`authTransport`: keep the connect token out of the URL.** New option
   `authTransport: 'query' | 'subprotocol' | 'first-message'` (default `'query'`,
   unchanged behaviour). `'subprotocol'` sends `bearer.<token>` (prefix via

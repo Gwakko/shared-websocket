@@ -26,6 +26,8 @@ export type {
   BusMessage,
   SocketLifecycleHandlers,
   EventMap,
+  RequestMap,
+  RequestOptions,
   Logger,
   Middleware,
   PushNotificationOptions,

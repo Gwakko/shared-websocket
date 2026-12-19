@@ -1,6 +1,6 @@
 import './utils/disposable';
 import { generateId } from './utils/id';
-import { MessageBus } from './MessageBus';
+import { MessageBus, abortReason } from './MessageBus';
 import { TabCoordinator } from './TabCoordinator';
 import { SharedSocket } from './SharedSocket';
 import { WorkerSocket } from './WorkerSocket';
@@ -13,7 +13,7 @@ import { AuthManager } from './AuthManager';
 import { TabStateSync } from './TabStateSync';
 import { PushManager, type PushConfig } from './PushManager';
 import { BUS, LIFECYCLE, WS_DEFAULTS, MESSAGE_BUS_CHANNEL, syncEventKey } from './constants';
-import type { SharedWebSocketOptions, SocketState, TabRole, Unsubscribe, EventHandler, Channel, EventProtocol, EventMap, Logger, Middleware, FrameKind, FramePayload, ChannelAckResult, StreamOptions } from './types';
+import type { SharedWebSocketOptions, SocketState, TabRole, Unsubscribe, EventHandler, Channel, EventProtocol, EventMap, RequestMap, RequestOptions, Logger, Middleware, FrameKind, FramePayload, ChannelAckResult, StreamOptions } from './types';
 
 const DEFAULT_PROTOCOL: EventProtocol = {
   eventField: 'event',
@@ -72,7 +72,7 @@ interface SocketAdapter {
  * const ws = new SharedWebSocket<Events>(url);
  * ws.on('chat.message', (msg) => msg.text); // ← msg: { text, userId }
  */
-export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Disposable {
+export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests extends RequestMap = RequestMap> implements Disposable {
   private bus: MessageBus;
   private coordinator: TabCoordinator;
   private socket: SocketAdapter | null = null;
@@ -717,14 +717,24 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
   }
 
   /** Request/response through server via leader. */
-  async request<T>(event: string, data: unknown, timeout = WS_DEFAULTS.REQUEST_TIMEOUT): Promise<T> {
+  request<K extends keyof TRequests & string>(
+    event: K,
+    data: TRequests[K]['data'],
+    options?: number | RequestOptions,
+  ): Promise<TRequests[K]['response']>;
+  request<T = unknown>(event: string, data: unknown, options?: number | RequestOptions): Promise<T>;
+  async request(event: string, data: unknown, options?: number | RequestOptions): Promise<unknown> {
+    const opts: RequestOptions = typeof options === 'number' ? { timeout: options } : (options ?? {});
+    const timeout = opts.timeout ?? WS_DEFAULTS.REQUEST_TIMEOUT;
+    const signal = opts.signal;
+    if (signal?.aborted) throw abortReason(signal);
     // If THIS tab owns the socket, answer locally. Routing through the bus
     // would dead-end: `bus.respond` ignores requests from its own tabId, so a
     // leader calling request() would never get a response and always time out.
     if (this.coordinator.isLeader && this.socket) {
-      return this.performRequest(event, data, timeout) as Promise<T>;
+      return this.performRequest(event, data, timeout, signal);
     }
-    return this.bus.request(BUS.REQUEST, { event, data, timeout }, timeout);
+    return this.bus.request(BUS.REQUEST, { event, data, timeout }, timeout, signal);
   }
 
   /**
@@ -740,7 +750,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
    *     the OLDEST pending request for that event, so concurrent same-event
    *     requests each consume one response instead of all taking the same one.
    */
-  private performRequest(event: string, data: unknown, timeout: number): Promise<unknown> {
+  private performRequest(event: string, data: unknown, timeout: number, signal?: AbortSignal): Promise<unknown> {
     return new Promise((resolve, reject) => {
       const socket = this.socket;
       if (!socket) {
@@ -757,6 +767,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
         unsub();
         const q = this.pendingRequestsByEvent.get(event);
         if (q) {
@@ -786,6 +797,8 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
         }
         if (isMine) finish(() => resolve(res[this.proto.dataField] ?? response));
       });
+      const onAbort = () => finish(() => reject(abortReason(signal!)));
+      signal?.addEventListener('abort', onAbort, { once: true });
       const timer = setTimeout(
         () => finish(() => reject(new Error(`SharedWebSocket.request: timeout for "${event}"`))),
         timeout,
