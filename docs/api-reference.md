@@ -283,3 +283,18 @@ Runs on the leader after deserialize and before fan-out: a payload for which
 the validator returns `false` (or throws) is dropped in every tab and passed to
 `onInvalid`. Events without a validator are untouched. The type-guard overload
 requires the guard to match `Events[K]`.
+
+## sendLimits: size and rate guard for send()
+
+```ts
+const ws = new SharedWebSocket(url, {
+  sendLimits: { maxMessageSize: 64 * 1024, maxRate: { count: 20, per: 1000 } },
+});
+try { ws.send('chat', text); } catch (e) { if (e instanceof SendLimitError) e.reason; /* 'size' | 'rate' */ }
+```
+
+Checked synchronously in the calling tab (so one noisy tab cannot flood the
+shared socket); a rejected call sends nothing and does not use rate budget.
+Size is the UTF-8 length of text/JSON, `byteLength` of binary, `Blob.size`. It
+applies to `send()` only, not `request()` or `stream()`, and is a guard rail,
+not a substitute for server-side limits.

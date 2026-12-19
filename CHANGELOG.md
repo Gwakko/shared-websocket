@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`sendLimits` guard for `send()`.** `maxMessageSize` (bytes) and `maxRate`
+  (`{ count, per }` sliding window) make an offending call throw `SendLimitError`
+  (`reason: 'size' | 'rate'`) in the calling tab, sending nothing.
 - **`validate(event, guard)` for incoming events.** Payloads failing the guard (or
   throwing) are dropped on the leader before reaching any tab; the new `onInvalid`
   option is notified. The type-guard overload ties the guard to `Events[K]`.

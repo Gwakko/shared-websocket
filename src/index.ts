@@ -28,6 +28,7 @@ export type {
   EventMap,
   RequestMap,
   RequestOptions,
+  SendLimits,
   Logger,
   Middleware,
   PushNotificationOptions,
@@ -37,3 +38,4 @@ export type {
   ChannelAckResult,
   StreamOptions,
 } from './types';
+export { SendLimitError } from './utils/sendLimits';

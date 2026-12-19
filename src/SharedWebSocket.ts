@@ -1,5 +1,6 @@
 import './utils/disposable';
 import { generateId } from './utils/id';
+import { SendLimiter } from './utils/sendLimits';
 import { MessageBus, abortReason } from './MessageBus';
 import { TabCoordinator } from './TabCoordinator';
 import { SharedSocket } from './SharedSocket';
@@ -91,6 +92,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
   private readonly incoming: IncomingPipeline;
   /** At-least-once buffer + replay for follower-originated dispatches. */
   private readonly outbox: Outbox;
+  private readonly sendLimiter: SendLimiter | null;
   private serializers = new Map<string, (data: unknown) => unknown>();
   /** Pending leader-side request ids per event name, oldest first (legacy echo matching). */
   private readonly pendingRequestsByEvent = new Map<string, string[]>();
@@ -157,6 +159,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
     this.framePipeline = new FramePipeline(this.proto, this.log);
     this.incoming = new IncomingPipeline(this.proto, this.log);
     this.incoming.onInvalid = options?.onInvalid;
+    this.sendLimiter = options.sendLimits ? new SendLimiter(options.sendLimits) : null;
     this.outbox = new Outbox(
       this.bus,
       options.outboundBufferSize ?? WS_DEFAULTS.OUTBOUND_BUFFER_SIZE,
@@ -712,6 +715,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
   send(event: string, data: unknown, extras?: Record<string, unknown>): void;
   send(event: string, data: unknown, extras?: Record<string, unknown>): void {
     this.assertExtrasReserved(extras);
+    this.sendLimiter?.check(event, data);
 
     // Per-event serializer transforms data before the frame is built
     const eventSerializer = this.serializers.get(event);

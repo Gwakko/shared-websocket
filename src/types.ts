@@ -14,6 +14,14 @@ export type EventMap = Record<string, unknown>;
 /** Maps a request event name to its payload and response types. */
 export type RequestMap = Record<string, { data: unknown; response: unknown }>;
 
+/** Client-side guard rails for `send()` (per tab). */
+export interface SendLimits {
+  /** Max payload size in bytes (UTF-8 of text/JSON, byteLength of binary, Blob.size). */
+  maxMessageSize?: number;
+  /** Sliding window: at most `count` sends per `per` ms. */
+  maxRate?: { count: number; per: number };
+}
+
 /** Options for `request()`. A bare number is still accepted as the timeout. */
 export interface RequestOptions {
   /** Timeout in ms (default 10s). */
@@ -223,6 +231,11 @@ export interface SharedWebSocketOptions<TEvents extends EventMap = EventMap> {
   debug?: boolean;
   /** Custom logger (default: console). Supports any logger with debug/info/warn/error. */
   logger?: Logger;
+  /**
+   * Reject oversized or too-frequent `send()` calls in the calling tab with a
+   * `SendLimitError` (nothing is sent). Does not apply to request()/stream().
+   */
+  sendLimits?: SendLimits;
   /** Called when an incoming frame is dropped by a `validate()` rule. */
   onInvalid?: (event: string, data: unknown) => void;
   /**
