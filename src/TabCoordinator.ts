@@ -108,6 +108,10 @@ export class TabCoordinator implements Disposable {
           this._isLeader = false;
           this.stopHeartbeat();
           callAll(this.onLoseLeadershipFns);
+          // We're a follower now: watch the new leader. Without this the
+          // demoted tab never notices if that leader later dies, and the
+          // connection stays dead until a visibility change.
+          this.startLeaderCheck();
         }
       }),
     );

@@ -53,6 +53,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`window.onerror` / Sentry see it). A malformed bus `response` without a
   payload is ignored instead of throwing.
 
+- **A tab demoted by a forced step-down keeps watching the new leader.** It
+  previously stopped monitoring heartbeats, so if the replacement leader later
+  died the connection stayed down until a visibility change.
+
 ## [0.17.3]
 
 ### Changed

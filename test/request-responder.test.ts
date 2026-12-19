@@ -103,3 +103,39 @@ describe('ws:request responder teardown on demotion', () => {
     ws2.disconnect();
   });
 });
+
+describe('demoted-by-step-down tab keeps monitoring the new leader', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('takes over again when the leader that replaced it goes silent', async () => {
+    const ws1 = new SharedWebSocket('wss://x', { electionTimeout: 50, leaderPingTimeout: 100 });
+    await connectAndElect(ws1);
+    const sA = MockWebSocket.last();
+    sA.open();
+    const ws2 = new SharedWebSocket('wss://x', { electionTimeout: 50, leaderPingTimeout: 100 });
+    await connectAndElect(ws2);
+
+    // ws1's socket dies → ws2 forces step-down and takes over.
+    sA.serverClose(1006);
+    const takeover = coordinatorOf(ws2).verifyLeader();
+    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(80);
+    await takeover;
+    const sB = MockWebSocket.last();
+    sB.open();
+    expect(ws2.tabRole).toBe('leader');
+    expect(ws1.tabRole).toBe('follower');
+
+    // The new leader goes silent: no heartbeats, socket dead (so it won't pong).
+    (coordinatorOf(ws2) as unknown as { stopHeartbeat(): void }).stopHeartbeat();
+    sB.serverClose(1006);
+
+    // ws1 must notice (heartbeat lapse → ping → no answer → takeover).
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(ws1.tabRole).toBe('leader');
+
+    ws1.disconnect();
+    ws2.disconnect();
+  });
+});
