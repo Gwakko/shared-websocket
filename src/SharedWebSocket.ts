@@ -16,7 +16,7 @@ import { AuthManager } from './AuthManager';
 import { TabStateSync } from './TabStateSync';
 import { PushManager, type PushConfig } from './PushManager';
 import { BUS, LIFECYCLE, WS_DEFAULTS, MESSAGE_BUS_CHANNEL, syncEventKey } from './constants';
-import type { SharedWebSocketOptions, SocketState, TabRole, Unsubscribe, EventHandler, Channel, EventProtocol, EventMap, RequestMap, RequestOptions, WaitForOptions, WhenConnectedOptions, OnOptions, Logger, Middleware, FrameKind, FramePayload, ChannelAckResult, StreamOptions, SocketStats } from './types';
+import type { SharedWebSocketOptions, SocketState, TabRole, Unsubscribe, EventHandler, Channel, EventProtocol, EventMap, RequestMap, RequestOptions, WaitForOptions, WhenConnectedOptions, OnOptions, PatternHandler, Logger, Middleware, FrameKind, FramePayload, ChannelAckResult, StreamOptions, SocketStats } from './types';
 
 const DEFAULT_PROTOCOL: EventProtocol = {
   eventField: 'event',
@@ -82,6 +82,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
   private subs = new SubscriptionManager();
   private syncStore = new Map<string, unknown>();
   private _lastEventId: string | null = null;
+  private readonly patternHandlers = new Map<string, { regex: RegExp; handlers: Set<PatternHandler> }>();
   private readonly lastValues = new Map<string, { data: unknown; raw: unknown }>();
   private readonly syncPersistence: SyncPersistence | null;
   private tabId: string;
@@ -264,6 +265,9 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
             this.subs.emit(`${channelName}${CHANNEL_KEY_SEP}${subEvent}`, msg.data, msg.raw);
           }
         }
+
+        // Glob subscribers run after every exact-name handler.
+        this.emitPatterns(msg.event, msg.data, msg.raw);
 
         // Raw-frame fanout — pending Channel.ready ack matchers listen here.
         if (this.rawFrameListeners.size > 0) {
@@ -760,6 +764,36 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
       if (last) callAll(new Set([handler as (...a: unknown[]) => void]), last.data, last.raw);
     }
     return unsub;
+  }
+
+  /**
+   * Subscribe to every event whose name matches a glob (`*` = any characters).
+   * The handler gets `(data, event, raw)` so it knows which event fired.
+   * Fires in every tab, after exact-name handlers.
+   *
+   * @example
+   * ws.onPattern('order.*', (data, event) => log(event, data));   // order.created, order.paid…
+   * ws.onPattern('*', (data, event) => debugLog(event, data));    // everything
+   */
+  onPattern<T = unknown>(pattern: string, handler: PatternHandler<T>): Unsubscribe {
+    let entry = this.patternHandlers.get(pattern);
+    if (!entry) {
+      const source = pattern.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*');
+      entry = { regex: new RegExp(`^${source}$`), handlers: new Set() };
+      this.patternHandlers.set(pattern, entry);
+    }
+    const handlers = entry.handlers;
+    handlers.add(handler as PatternHandler);
+    return () => {
+      handlers.delete(handler as PatternHandler);
+      if (handlers.size === 0 && this.patternHandlers.get(pattern)?.handlers === handlers) this.patternHandlers.delete(pattern);
+    };
+  }
+
+  private emitPatterns(event: string, data: unknown, raw: unknown): void {
+    for (const { regex, handlers } of this.patternHandlers.values()) {
+      if (handlers.size > 0 && regex.test(event)) callAll(handlers, data, event, raw);
+    }
   }
 
   /**
@@ -1460,6 +1494,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
     this.bus[Symbol.dispose]();
     this.syncStore.clear();
     this.lastValues.clear();
+    this.patternHandlers.clear();
     this.rawFrameListeners.clear();
   }
 }

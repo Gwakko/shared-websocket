@@ -40,6 +40,9 @@ export interface SendLimits {
   maxRate?: { count: number; per: number };
 }
 
+/** Handler for `onPattern()`: payload, the matched event name, and the raw frame. */
+export type PatternHandler<T = unknown> = (data: T, event: string, raw?: unknown) => void;
+
 /** Options for `on()`. */
 export interface OnOptions {
   /** Also call the handler right away with the last payload of this event (needs `keepLast`). */

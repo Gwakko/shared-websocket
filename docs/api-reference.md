@@ -402,3 +402,16 @@ ws.send('hello', {});
 Resolves as soon as this tab sees the connection as `connected` (immediately if
 it already is); rejects on `timeout` or `signal` abort. Unlike `send()`, which
 buffers while offline, this lets you gate an action on a live socket.
+
+## onPattern(): glob subscriptions
+
+```ts
+ws.onPattern('order.*', (data, event, raw) => log(event, data)); // order.created, order.paid …
+ws.onPattern('*', (data, event) => debugLog(event, data));       // every wire event
+```
+
+`*` matches any characters (including dots); everything else is literal.
+Handlers get the concrete event name as the second argument, fire in every tab
+after exact-name handlers, and are isolated from each other's exceptions.
+Matching runs against the wire event name, so a channel event arrives as
+`channel:event`.
