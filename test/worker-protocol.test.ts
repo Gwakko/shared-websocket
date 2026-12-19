@@ -171,6 +171,7 @@ describe.each(SOURCES)('worker protocol — %s', (_name, path) => {
     const sent = sock.sent.map((x) => JSON.parse(x as string));
     expect(sent).toContainEqual({ n: 'fresh' });
     expect(sent).not.toContainEqual({ n: 'old' });
+    expect(w.posted.filter((m) => m.type === 'expired').map((m) => m.data)).toEqual([{ n: 'old' }]);
   });
 
   it('messageTtl off (default): old buffered frames are still delivered', async () => {

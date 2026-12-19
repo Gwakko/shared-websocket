@@ -251,7 +251,11 @@ function flushBuffer() {
   const pending = buffer.splice(0);
   const now = Date.now();
   for (const item of pending) {
-    if (messageTtl > 0 && now - item.at > messageTtl) continue; // stale: don't send late
+    if (messageTtl > 0 && now - item.at > messageTtl) {
+      // stale: don't send late
+      self.postMessage({ type: 'expired', data: item.data });
+      continue;
+    }
     send(item.data);
   }
 }

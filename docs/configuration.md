@@ -1195,3 +1195,19 @@ Worker mode) and to the follower outbox that survives leader handover. Dropped
 frames are discarded silently; it does not affect messages sent while connected.
 The worker protocol's `connect` message now carries `messageTtl`; re-copy
 `socket.worker.template.txt` if you use your own worker.
+
+### Knowing what was dropped: `onExpire` and `stats.expired`
+
+```ts
+new SharedWebSocket(url, {
+  messageTtl: 10_000,
+  onExpire: (frame) => metrics.increment('ws.expired'),
+});
+ws.stats.expired; // queued sends dropped for exceeding the ttl
+```
+
+`onExpire` receives the dropped item: the wire frame for the leader's buffer,
+the frame payload for the follower outbox. It runs in the tab that owned the
+queue; a throwing callback is reported (`reportError`) and never affects
+delivery. Worker mode forwards an `expired` message from the worker (re-copy
+`socket.worker.template.txt` if you use your own).

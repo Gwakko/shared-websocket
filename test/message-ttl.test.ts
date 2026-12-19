@@ -24,6 +24,31 @@ describe('messageTtl — SharedSocket buffer', () => {
     s.disconnect();
   });
 
+  it('reports each dropped frame through onExpire (and survives a throwing callback)', async () => {
+    const expired: unknown[] = [];
+    const reported: unknown[] = [];
+    vi.stubGlobal('reportError', (e: unknown) => reported.push(e));
+    const s = new SharedSocket('wss://x', {
+      messageTtl: 1000,
+      onExpire: (f) => {
+        expired.push(f);
+        throw new Error('cb');
+      },
+    });
+    await s.connect();
+    const sock = MockWebSocket.last();
+    s.send({ n: 'a' });
+    s.send({ n: 'b' });
+    await vi.advanceTimersByTimeAsync(1500);
+    s.send({ n: 'fresh' });
+    sock.open();
+    expect(expired).toEqual([{ n: 'a' }, { n: 'b' }]);
+    expect(reported).toHaveLength(2);
+    expect(frames(sock)).toEqual([{ n: 'fresh' }]); // delivery unaffected
+    s.disconnect();
+    vi.unstubAllGlobals();
+  });
+
   it('keeps everything when messageTtl is not set', async () => {
     const s = new SharedSocket('wss://x');
     await s.connect();
@@ -72,6 +97,27 @@ describe('messageTtl — follower outbox', () => {
   it('does not deliver a follower send that outlived the ttl, and clears it', async () => {
     const r = await scenario({ messageTtl: 1000 }, 5000);
     expect(r).toEqual({ delivered: 0, pending: 0 });
+  });
+
+  it('counts expired sends in ws.stats and calls onExpire with the payload', async () => {
+    const got: unknown[] = [];
+    const leader = await tab({ messageTtl: 1000, onExpire: (f: unknown) => got.push(f) });
+    const first = MockWebSocket.last();
+    first.open();
+    const follower = await tab({ messageTtl: 1000, onExpire: (f: unknown) => got.push(f) });
+    first.serverClose(1008);
+    await vi.advanceTimersByTimeAsync(5);
+    follower.send('order', { n: 1 });
+    await vi.advanceTimersByTimeAsync(5000);
+    leader.reconnect();
+    await vi.advanceTimersByTimeAsync(5);
+    MockWebSocket.last().open();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(got).toHaveLength(1);
+    expect((got[0] as { event: string }).event).toBe('order');
+    expect(leader.stats.expired + follower.stats.expired).toBe(1);
+    leader.disconnect();
+    follower.disconnect();
   });
 
   it('still delivers a follower send that is within the ttl', async () => {

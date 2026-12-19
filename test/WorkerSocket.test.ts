@@ -23,6 +23,26 @@ describe('WorkerSocket — async auth() races', () => {
     vi.unstubAllGlobals();
   });
 
+  it("forwards the worker's 'expired' messages to onExpire and survives a throwing callback", async () => {
+    const got: unknown[] = [];
+    const reported: unknown[] = [];
+    vi.stubGlobal('reportError', (e: unknown) => reported.push(e));
+    const s = new WorkerSocket('wss://x', {
+      workerUrl: 'w.js',
+      onExpire: (f) => {
+        got.push(f);
+        throw new Error('cb');
+      },
+    });
+    await s.connect();
+    const w = FakeWorker.instances[0];
+    w.onmessage!({ data: { type: 'expired', data: { n: 1 } } } as MessageEvent);
+    w.onmessage!({ data: { type: 'expired', data: { n: 2 } } } as MessageEvent);
+    expect(got).toEqual([{ n: 1 }, { n: 2 }]);
+    expect(reported).toHaveLength(2);
+    s[Symbol.dispose]();
+  });
+
   it('does not spawn a worker if disposed while auth() is pending', async () => {
     let resolve!: (t: string) => void;
     const auth = () => new Promise<string>((r) => { resolve = r; });

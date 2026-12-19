@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`onExpire` and `stats.expired`** — observe sends dropped by `messageTtl`. The worker protocol
+  gains an `expired` message (re-copy `socket.worker.template.txt` if you use your own worker).
 - **Typed channels.** `ws.channel<ChatEvents>(name)` / `useChannel<ChatEvents>(name)` type the
   channel's `on` / `once` / `send` / `stream` per event. Untyped use is unchanged.
 - **Type-level tests** (`types-test/`, run by `npm run typecheck` and CI).

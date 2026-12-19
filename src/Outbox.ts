@@ -1,5 +1,6 @@
 import './utils/disposable';
 import { generateId } from './utils/id';
+import { reportHandlerError } from './utils/safe';
 import { MessageBus } from './MessageBus';
 import { BUS, busPendingReply, WS_DEFAULTS } from './constants';
 import type { TransmitResult } from './FramePipeline';
@@ -42,6 +43,8 @@ export class Outbox implements Disposable {
     private readonly log: Logger,
     /** Entries older than this many ms are discarded at replay instead of sent late (0 = keep). */
     private readonly ttl: number = 0,
+    /** Called with the payload of each entry dropped for exceeding the ttl. */
+    private readonly onExpire?: (payload: FramePayload) => void,
   ) {
     // Originator drops its entry once the leader confirms the dispatch (or, on
     // leader change, the new leader confirms replay).
@@ -107,6 +110,11 @@ export class Outbox implements Disposable {
         // Too old to be useful: drop everywhere without sending.
         this.pending.delete(e.id);
         this.bus.publish(BUS.DISPATCH_FLUSHED, { id: e.id });
+        try {
+          this.onExpire?.(e.payload);
+        } catch (err) {
+          reportHandlerError(err);
+        }
         continue;
       }
       // Keep the entry if the socket couldn't take it — a later connect retries.

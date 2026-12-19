@@ -230,6 +230,12 @@ export interface SharedWebSocketOptions<TEvents extends EventMap = EventMap> {
    * Default: 0 (keep until delivered or evicted by `sendBuffer` / `outboundBufferSize`).
    */
   messageTtl?: number;
+  /**
+   * Called with each queued send dropped for exceeding `messageTtl` (the wire
+   * frame for the leader's buffer, the frame payload for the follower outbox).
+   * Also counted in `ws.stats.expired`. Runs in the tab that owned the queue.
+   */
+  onExpire?: (frame: unknown) => void;
   /** Auth token provider — called before each connect/reconnect. */
   auth?: () => string | Promise<string>;
   /** Static auth token (alternative to auth callback). */
@@ -551,6 +557,8 @@ export interface SocketStats {
   incomingDropped: number;
   /** Times the leader socket entered `reconnecting`. */
   reconnects: number;
+  /** Queued sends dropped for exceeding `messageTtl`. */
+  expired: number;
   /** Follower sends buffered in this tab, awaiting delivery by the leader. */
   pendingOutbox: number;
   /** Epoch ms of the last server frame seen by this tab as leader, or null. */

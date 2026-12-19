@@ -1,4 +1,4 @@
-import { callAll } from './utils/safe';
+import { callAll, reportHandlerError } from './utils/safe';
 import './utils/disposable';
 import { backoff } from './utils/backoff';
 import { SOCKET_DEFAULTS } from './constants';
@@ -27,6 +27,8 @@ interface SharedSocketOptions {
   sendBuffer?: number;
   /** Drop frames buffered while offline for longer than this many ms instead of sending them late. 0 = keep. */
   messageTtl?: number;
+  /** Called with each frame dropped for exceeding `messageTtl`. */
+  onExpire?: (frame: unknown) => void;
   auth?: () => string | Promise<string>;
   authToken?: string;
   authParam?: string;
@@ -72,7 +74,8 @@ export class SharedSocket implements Disposable {
   /** Persisted across attempts so the delay actually grows; reset on open/manual reconnect. */
   private backoffGen: Generator<number> | null = null;
 
-  private readonly opts: Required<Omit<SharedSocketOptions, 'auth' | 'authToken' | 'authParam' | 'guest' | 'authTransport' | 'authSubprotocolPrefix' | 'buildAuthFrame' | 'onAuthError' | 'pingPayload' | 'serialize' | 'deserialize' | 'authFailureCloseCodes' | 'heartbeatTimeout' | 'connectTimeout' | 'messageTtl'>> & {
+  private readonly opts: Required<Omit<SharedSocketOptions, 'auth' | 'authToken' | 'authParam' | 'guest' | 'authTransport' | 'authSubprotocolPrefix' | 'buildAuthFrame' | 'onAuthError' | 'pingPayload' | 'serialize' | 'deserialize' | 'authFailureCloseCodes' | 'heartbeatTimeout' | 'connectTimeout' | 'messageTtl' | 'onExpire'>> & {
+    onExpire?: (frame: unknown) => void;
     messageTtl: number;
     authFailureCloseCodes: ReadonlySet<number>;
     heartbeatTimeout: number;
@@ -104,6 +107,7 @@ export class SharedSocket implements Disposable {
       heartbeatTimeout: options.heartbeatTimeout ?? 0,
       connectTimeout: options.connectTimeout ?? 0,
       messageTtl: options.messageTtl ?? 0,
+      onExpire: options.onExpire,
       sendBuffer: options.sendBuffer ?? SOCKET_DEFAULTS.SEND_BUFFER,
       auth: options.auth,
       authToken: options.authToken,
@@ -318,7 +322,15 @@ export class SharedSocket implements Disposable {
     const pending = this.buffer.splice(0);
     const now = Date.now();
     for (const item of pending) {
-      if (this.opts.messageTtl > 0 && now - item.at > this.opts.messageTtl) continue; // stale: don't send late
+      if (this.opts.messageTtl > 0 && now - item.at > this.opts.messageTtl) {
+        // stale: don't send late
+        try {
+          this.opts.onExpire?.(item.data);
+        } catch (e) {
+          reportHandlerError(e);
+        }
+        continue;
+      }
       this.send(item.data);
     }
   }

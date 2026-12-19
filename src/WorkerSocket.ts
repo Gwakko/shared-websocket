@@ -1,4 +1,4 @@
-import { callAll } from './utils/safe';
+import { callAll, reportHandlerError } from './utils/safe';
 import './utils/disposable';
 import { applyAuthTransport, DEFAULT_SUBPROTOCOL_PREFIX, type AuthTransport, type ConnectParams } from './utils/authTransport';
 import type { SocketState, Unsubscribe, EventHandler } from './types';
@@ -48,6 +48,7 @@ export class WorkerSocket implements Disposable {
       connectTimeout?: number;
       sendBuffer?: number;
       messageTtl?: number;
+      onExpire?: (frame: unknown) => void;
       workerUrl?: string | URL;
       auth?: () => string | Promise<string>;
       authToken?: string;
@@ -128,6 +129,13 @@ export class WorkerSocket implements Disposable {
           );
           break;
 
+        case 'expired':
+          try {
+            this.options.onExpire?.(msg.data);
+          } catch (e) {
+            reportHandlerError(e);
+          }
+          break;
         case 'open':
           // State already set via 'state' message
           break;
@@ -296,7 +304,7 @@ export class WorkerSocket implements Disposable {
       }
       function clearCT() { if (connectTimer) { clearTimeout(connectTimer); connectTimer = null; } }
       function send(d) { if (state === 'connected' && ws?.readyState === 1) ws.send(JSON.stringify(d)); else if (buffer.length < maxBuf) buffer.push({ d, at: Date.now() }); }
-      function flush() { const p = buffer.splice(0); const now = Date.now(); p.forEach((i) => { if (messageTtl > 0 && now - i.at > messageTtl) return; send(i.d); }); }
+      function flush() { const p = buffer.splice(0); const now = Date.now(); p.forEach((i) => { if (messageTtl > 0 && now - i.at > messageTtl) { self.postMessage({ type: 'expired', data: i.d }); return; } send(i.d); }); }
       function startHB() { stopHB(); heartbeatTimer = setInterval(() => { if (hbTimeout > 0 && state === 'connected' && Date.now() - lastInbound > hbTimeout) { manualReconnect(); return; } if (ws?.readyState === 1) ws.send(pingPayload); }, hbInterval); }
       function stopHB() { if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; } }
       function reconnect() {

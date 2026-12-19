@@ -1,6 +1,6 @@
 import './utils/disposable';
 import { generateId } from './utils/id';
-import { callAll } from './utils/safe';
+import { callAll, reportHandlerError } from './utils/safe';
 import { SendLimiter } from './utils/sendLimits';
 import { SyncPersistence } from './utils/syncPersistence';
 import { MessageBus, abortReason } from './MessageBus';
@@ -134,6 +134,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
    */
   private connState: SocketState = 'closed';
   private reconnectCount = 0;
+  private expiredCount = 0;
   private lastMessageAt: number | null = null;
   /** A live lifecycle event arrived — it beats any late-joiner snapshot. */
   private connTouched = false;
@@ -179,6 +180,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
       (kind, payload) => this.framePipeline.transmit(kind, payload),
       this.log,
       options.messageTtl ?? 0,
+      (payload) => this.noteExpired(payload),
     );
     this.subscriptions = new SubscriptionRegistry(
       this.bus,
@@ -514,6 +516,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
       outgoingDropped: this.framePipeline.framesDropped,
       incomingDropped: this.incoming.framesDropped,
       reconnects: this.reconnectCount,
+      expired: this.expiredCount,
       pendingOutbox: this.outbox.size,
       lastMessageAt: this.lastMessageAt,
     };
@@ -1330,6 +1333,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
       connectTimeout: this.options.connectTimeout,
       sendBuffer: this.options.sendBuffer,
       messageTtl: this.options.messageTtl,
+      onExpire: (frame: unknown) => this.noteExpired(frame),
       pingPayload: this.proto.ping,
     };
 
@@ -1453,6 +1457,19 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
   /** Last event id seen by this tab (needs the `resume` option), or `null`. */
   get lastEventId(): string | null {
     return this._lastEventId;
+  }
+
+  /** A queued send was dropped for exceeding `messageTtl`. */
+  private noteExpired(frame: unknown): void {
+    this.expiredCount++;
+    this.log.debug('[SharedWS] ✗ queued send expired (messageTtl)', frame);
+    const cb = this.options.onExpire;
+    if (!cb) return;
+    try {
+      cb(frame);
+    } catch (e) {
+      reportHandlerError(e);
+    }
   }
 
   private trackEventId(raw: unknown): void {
