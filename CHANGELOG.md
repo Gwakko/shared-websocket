@@ -6,6 +6,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.18.0] - 2026-12-19
 
+### Upgrade notes
+
+Behaviour changes worth checking before upgrading from 0.17.x:
+
+1. **`request()` now sends a top-level `requestId`.** Every request frame carries
+   a generated `requestId`, and a response that echoes a *different* `requestId`
+   is ignored. Servers that echo it back get exact matching. Servers that just
+   echo the event name keep working (one response resolves one request, oldest
+   first). If your server **rejects unknown top-level fields**, either accept
+   `requestId` or strip it in an outgoing middleware / `frameBuilder`.
+2. **Internal handler keys moved to a reserved namespace.** Lifecycle and sync
+   keys now start with U+001E, and incoming events whose name contains that
+   character are dropped. Application event names are unaffected. Only code that
+   subscribed to the old internal strings (`$lifecycle:*`, `sync:<key>`) through
+   `on()` directly is affected; use `onConnect`, `onSync`, `onAuthChange`, etc.
+3. **Server-side leave is delayed by ~150 ms.** `channel.leave()` /
+   `unsubscribe()` now wait for a cross-tab check and send the leave frame only
+   when no handle in any tab still uses the channel/topic. Re-joining within that
+   window cancels the leave.
+4. **Listener errors are reported, not thrown.** An exception in a handler no
+   longer reaches the sender or other handlers; it is surfaced via
+   `reportError` (visible to `window.onerror` / Sentry). Code that relied on a
+   throwing handler aborting a dispatch will behave differently.
+5. **Custom `workerUrl` workers:** the built-in worker now asks the main thread
+   for a fresh URL before reconnecting (`url-request` / `url` / `url-failed`
+   messages) when `auth()` is configured. Custom workers that ignore these keep
+   the old behaviour (reconnect with the original token URL). The copy-paste
+   `socket.worker.template.txt` does not implement them yet.
+6. **Server-side note:** `$auth:revoked` is still a server-driven event that logs
+   out every tab. Make sure your server never relays user-supplied event names.
+
 ### Fixed
 
 - **Logout during an in-flight token refresh is no longer undone.** The refresh
