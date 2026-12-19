@@ -388,6 +388,24 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
       document.addEventListener('visibilitychange', onVisibilityChange, { signal: this.domListeners.signal });
     }
 
+    // Network came back: don't wait out the backoff delay (or stay `failed`
+    // after retries ran out while offline) — the leader retries right away.
+    // `closed` (explicit disconnect) and live/connecting sockets are left alone.
+    if (typeof window !== 'undefined' && this.options.reconnectOnOnline !== false) {
+      window.addEventListener(
+        'online',
+        () => {
+          if (this.disposed || !this.coordinator.isLeader || !this.socket) return;
+          const state = this.socket.state;
+          if (state === 'reconnecting' || state === 'failed') {
+            this.log.info('[SharedWS] network back online — reconnecting now');
+            this.socket.reconnect();
+          }
+        },
+        { signal: this.domListeners.signal },
+      );
+    }
+
     // Cleanup on tab close. Use `pagehide` rather than `beforeunload`:
     // beforeunload doesn't fire on mobile Safari, on tab discard, or when the
     // page enters the back/forward cache, so a leader could vanish without

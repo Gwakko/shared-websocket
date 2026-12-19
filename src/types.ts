@@ -287,6 +287,13 @@ export interface SharedWebSocketOptions<TEvents extends EventMap = EventMap> {
    */
   idempotencyField?: string;
   /**
+   * Reconnect immediately when the browser fires `online` while the leader
+   * socket is `reconnecting` or `failed`, instead of waiting for the next
+   * backoff attempt (retries burned while offline can leave it `failed`).
+   * Default: true. Set `false` to opt out.
+   */
+  reconnectOnOnline?: boolean;
+  /**
    * Remember the last payload of incoming events so late consumers can read it
    * with `latest(event)` or `on(event, fn, { replay: true })`. `true` keeps every
    * event name (at most 200, oldest evicted); an array keeps only those names.

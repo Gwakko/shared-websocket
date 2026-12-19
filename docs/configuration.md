@@ -1156,3 +1156,14 @@ leaders. A live leader that holds no lock (e.g. a tab running an older version)
 is respected: the follower backs off for `leaderTimeout` and retries. Needs
 `navigator.locks` (all current browsers, secure context); silently ignored
 otherwise. Default: `false`.
+
+## reconnectOnOnline
+
+```ts
+new SharedWebSocket(url, { reconnectOnOnline: false }); // default: true
+```
+
+When the browser fires `online` while the leader socket is `reconnecting` or
+`failed`, the leader reconnects immediately instead of waiting for the next
+backoff attempt (retries spent while offline can otherwise leave it `failed`).
+An explicitly closed socket, and a connected or connecting one, are left alone.
