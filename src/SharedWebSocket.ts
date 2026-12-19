@@ -784,11 +784,14 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
         if (left) return;
         left = true;
         cancelReady?.(new Error(`SharedWebSocket: channel "${name}" left before ack`));
-        self.dispatch('unsubscribe', { channel: name });
         for (const unsub of unsubs) unsub();
         unsubs.length = 0;
         if (isAuth) self.auth.unregisterAuthChannel(name);
-        self.subscriptions.removeChannel(name);
+        // The socket is shared: only tell the server to leave once no handle in
+        // this tab and no other tab still uses the channel.
+        void self.subscriptions.releaseChannel(name).then((last) => {
+          if (last) self.dispatch('unsubscribe', { channel: name });
+        });
       },
     };
 
@@ -824,9 +827,10 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
    * Sends topicUnsubscribe event (default: "$topic:unsubscribe").
    */
   unsubscribe(topic: string): void {
-    this.dispatch('topic-unsubscribe', { topic });
-    this.subscriptions.removeTopic(topic);
     this.auth.unregisterAuthTopic(topic);
+    void this.subscriptions.releaseTopic(topic).then((last) => {
+      if (last) this.dispatch('topic-unsubscribe', { topic });
+    });
     this.log.debug('[SharedWS] unsubscribe topic', topic);
   }
 

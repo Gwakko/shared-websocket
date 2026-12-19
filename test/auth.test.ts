@@ -159,7 +159,7 @@ describe('AuthManager (via SharedWebSocket)', () => {
     await vi.advanceTimersByTimeAsync(5);
 
     leader.deauthenticate();
-    await vi.advanceTimersByTimeAsync(5);
+    await vi.advanceTimersByTimeAsync(300); // cross-tab release gather window
 
     // Follower's handler is detached and the server was told to unsubscribe.
     const sent = frames(sock);

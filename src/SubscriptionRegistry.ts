@@ -29,6 +29,7 @@ export class SubscriptionRegistry implements Disposable {
   /** All topic subscriptions (auth and non-auth). */
   private readonly topics = new Set<string>();
   private cleanups: Unsubscribe[] = [];
+  private disposed = false;
 
   constructor(
     private readonly bus: MessageBus,
@@ -57,6 +58,27 @@ export class SubscriptionRegistry implements Disposable {
     const next = (this.channelRefs.get(name) ?? 1) - 1;
     if (next <= 0) this.channelRefs.delete(name);
     else this.channelRefs.set(name, next);
+  }
+
+  /**
+   * Drop one channel reference and report whether the server-side leave should
+   * now be sent: true only when this tab holds no other handle for `name` AND no
+   * other tab still subscribes to it (the socket is shared, so a leave frame
+   * would cut every tab off). Resolves after a short cross-tab gather window.
+   */
+  async releaseChannel(name: string): Promise<boolean> {
+    this.removeChannel(name);
+    if (this.channelRefs.has(name)) return false;
+    const { channels } = await this.gather();
+    // Re-check: this tab may have re-joined while we were gathering.
+    return !this.disposed && !channels.includes(name) && !this.channelRefs.has(name);
+  }
+
+  /** Topic counterpart of {@link releaseChannel}. */
+  async releaseTopic(topic: string): Promise<boolean> {
+    this.removeTopic(topic);
+    const { topics } = await this.gather();
+    return !this.disposed && !topics.includes(topic) && !this.topics.has(topic);
   }
 
   addTopic(topic: string): void {
@@ -126,6 +148,7 @@ export class SubscriptionRegistry implements Disposable {
   }
 
   [Symbol.dispose](): void {
+    this.disposed = true;
     for (const unsub of this.cleanups) unsub();
     this.cleanups = [];
     this.channelRefs.clear();
