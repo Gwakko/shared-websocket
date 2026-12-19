@@ -57,3 +57,46 @@ describe('SharedSocket — heartbeat liveness watchdog', () => {
     s[Symbol.dispose]();
   });
 });
+
+describe('SharedSocket — reconnect backoff', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('delay grows exponentially across consecutive failed attempts', async () => {
+    const s = new SharedSocket('wss://x', { reconnect: true, reconnectMaxDelay: 60_000 });
+    await s.connect();
+
+    const starts: number[] = [Date.now()];
+    for (let i = 0; i < 4; i++) {
+      MockWebSocket.last().close(1006); // abnormal drop → scheduleReconnect
+      const before = MockWebSocket.instances.length;
+      while (MockWebSocket.instances.length === before) await vi.advanceTimersByTimeAsync(100);
+      starts.push(Date.now());
+    }
+    const gaps = starts.slice(1).map((t, i) => t - starts[i]);
+    // base 1s doubling, ±25% jitter, 100ms sampling slack
+    expect(gaps[1]).toBeGreaterThan(1250);
+    expect(gaps[2]).toBeGreaterThan(2500);
+    expect(gaps[3]).toBeGreaterThan(5500);
+
+    s[Symbol.dispose]();
+  });
+
+  it('successful open resets the backoff', async () => {
+    const s = new SharedSocket('wss://x', { reconnect: true, reconnectMaxDelay: 60_000 });
+    await s.connect();
+    for (let i = 0; i < 3; i++) {
+      MockWebSocket.last().close(1006);
+      const before = MockWebSocket.instances.length;
+      while (MockWebSocket.instances.length === before) await vi.advanceTimersByTimeAsync(100);
+    }
+    MockWebSocket.last().open(); // healthy again
+    MockWebSocket.last().close(1006);
+    const t0 = Date.now();
+    const before = MockWebSocket.instances.length;
+    while (MockWebSocket.instances.length === before) await vi.advanceTimersByTimeAsync(100);
+    expect(Date.now() - t0).toBeLessThanOrEqual(1400);
+
+    s[Symbol.dispose]();
+  });
+});

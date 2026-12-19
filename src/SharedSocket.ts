@@ -46,6 +46,8 @@ export class SharedSocket implements Disposable {
   private onStateChangeFns = new Set<(state: SocketState) => void>();
 
   private reconnectAttempts = 0;
+  /** Persisted across attempts so the delay actually grows; reset on open/manual reconnect. */
+  private backoffGen: Generator<number> | null = null;
 
   private readonly opts: Required<Omit<SharedSocketOptions, 'auth' | 'authToken' | 'authParam' | 'pingPayload' | 'serialize' | 'deserialize' | 'authFailureCloseCodes' | 'heartbeatTimeout'>> & {
     authFailureCloseCodes: ReadonlySet<number>;
@@ -106,6 +108,7 @@ export class SharedSocket implements Disposable {
 
     this.ws.onopen = () => {
       this.reconnectAttempts = 0;
+      this.backoffGen = null;
       this.lastInboundAt = Date.now();
       this.setState('connected');
       this.flushBuffer();
@@ -191,6 +194,7 @@ export class SharedSocket implements Disposable {
     if (this.disposed) return;
     this.clearReconnect();
     this.reconnectAttempts = 0;
+    this.backoffGen = null;
 
     if (this.ws) {
       this.ws.onclose = null;
@@ -214,17 +218,12 @@ export class SharedSocket implements Disposable {
     }
 
     this.setState('reconnecting');
-    const gen = backoff(SOCKET_DEFAULTS.BACKOFF_BASE, this.opts.reconnectMaxDelay);
-
-    const attempt = () => {
-      if (this.disposed) return;
-      const delay = gen.next().value;
-      this.reconnectTimer = setTimeout(() => {
-        if (!this.disposed) this.connect();
-      }, delay);
-    };
-
-    attempt();
+    this.backoffGen ??= backoff(SOCKET_DEFAULTS.BACKOFF_BASE, this.opts.reconnectMaxDelay);
+    if (this.disposed) return;
+    const delay = this.backoffGen.next().value;
+    this.reconnectTimer = setTimeout(() => {
+      if (!this.disposed) void this.connect();
+    }, delay);
   }
 
   private flushBuffer(): void {
