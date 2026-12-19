@@ -238,7 +238,11 @@ export class AuthManager implements Disposable {
       this.refreshing = true;
       try {
         const token = await this.deps.refresh();
-        if (token) {
+        // The user may have logged out (or been revoked / lost leadership)
+        // while the refresh was in flight — never resurrect that session.
+        if (!this._isAuthenticated || !this.deps.isLeader() || this.refreshStopped) {
+          this.deps.log.debug('[SharedWS] refresh result discarded — no longer authenticated');
+        } else if (token) {
           this.lastRefreshAt = Date.now();
           this.authenticate(token);
         } else {

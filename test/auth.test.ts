@@ -124,4 +124,27 @@ describe('AuthManager (via SharedWebSocket)', () => {
 
     ws.disconnect();
   });
+  it('logout during an in-flight refresh is not undone by the refresh result', async () => {
+    let release!: (t: string) => void;
+    const ws = await makeLeader({
+      refreshTokenInterval: 1000,
+      refresh: () => new Promise<string>((r) => { release = r; }),
+    });
+    ws.authenticate('tok0');
+    await vi.advanceTimersByTimeAsync(5);
+    const sock = MockWebSocket.last();
+
+    await vi.advanceTimersByTimeAsync(1000); // refresh starts, still pending
+    ws.deauthenticate();
+    await vi.advanceTimersByTimeAsync(5);
+
+    release('stale-token');
+    await vi.advanceTimersByTimeAsync(5);
+
+    expect(ws.isAuthenticated).toBe(false);
+    expect(ws.getSync('$auth:token')).toBeUndefined();
+    expect(frames(sock).some((f) => f.data?.token === 'stale-token')).toBe(false);
+
+    ws.disconnect();
+  });
 });
