@@ -68,12 +68,7 @@ export class AuthManager implements Disposable {
     // Server-initiated auth revocation — tear down auth-scoped subscriptions.
     this.cleanups.push(
       this.deps.subs.on(this.deps.authRevokedEvent, () => {
-        if (this.deps.isLeader()) {
-          for (const [, ch] of this.authChannels) ch.leave();
-          for (const topic of this.authTopics) this.deps.unsubscribeTopic(topic);
-        }
-        this.authChannels.clear();
-        this.authTopics.clear();
+        this.leaveAuthSubscriptions();
         this._isAuthenticated = false;
         this.deps.syncStore.delete(AUTH_TOKEN_KEY);
         this.deps.subs.emit(LIFECYCLE.AUTH, false);
@@ -141,10 +136,7 @@ export class AuthManager implements Disposable {
    * events.
    */
   deauthenticate(): void {
-    for (const [, ch] of this.authChannels) ch.leave();
-    this.authChannels.clear();
-    for (const topic of this.authTopics) this.deps.unsubscribeTopic(topic);
-    this.authTopics.clear();
+    this.leaveAuthSubscriptions();
 
     this._isAuthenticated = false;
     this.deps.dispatch('auth-logout', {});
@@ -161,11 +153,25 @@ export class AuthManager implements Disposable {
    */
   applyRemoteAuthState(authenticated: boolean | undefined): void {
     this._isAuthenticated = !!authenticated;
-    if (!authenticated) {
-      this.authChannels.clear();
-      this.authTopics.clear();
-    }
+    // Logout/revocation elsewhere: this tab's private channels/topics must go
+    // too, otherwise their handlers and registry entries survive and get
+    // re-joined on the next reconnect or leader handover.
+    if (!authenticated) this.leaveAuthSubscriptions();
     this.deps.subs.emit(LIFECYCLE.AUTH, authenticated);
+  }
+
+  /**
+   * Leave every auth-scoped channel/topic held by THIS tab (handlers, registry
+   * entries, and — via the dispatch pipeline — the server-side subscription).
+   * Runs in every tab, not just the leader: each tab owns its own handles.
+   */
+  private leaveAuthSubscriptions(): void {
+    const channels = [...this.authChannels.values()];
+    const topics = [...this.authTopics];
+    this.authChannels.clear();
+    this.authTopics.clear();
+    for (const ch of channels) ch.leave();
+    for (const topic of topics) this.deps.unsubscribeTopic(topic);
   }
 
   /** Re-send the auth-login frame from synced state after a fresh connect. */

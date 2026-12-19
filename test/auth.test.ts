@@ -147,4 +147,30 @@ describe('AuthManager (via SharedWebSocket)', () => {
 
     ws.disconnect();
   });
+  it('logout in one tab drops auth-scoped channels/topics held by other tabs', async () => {
+    const leader = await makeLeader();
+    const follower = await makeFollower();
+    const sock = MockWebSocket.last();
+
+    const got: unknown[] = [];
+    const ch = follower.channel('private:1', { auth: true });
+    ch.on('msg', (d) => got.push(d));
+    follower.subscribe('user:1:feed', { auth: true });
+    await vi.advanceTimersByTimeAsync(5);
+
+    leader.deauthenticate();
+    await vi.advanceTimersByTimeAsync(5);
+
+    // Follower's handler is detached and the server was told to unsubscribe.
+    const sent = frames(sock);
+    expect(sent).toContainEqual({ event: '$channel:leave', data: { channel: 'private:1' } });
+    expect(sent).toContainEqual({ event: '$topic:unsubscribe', data: { topic: 'user:1:feed' } });
+
+    sock.emit(JSON.stringify({ event: 'private:1:msg', data: 'secret' }));
+    await vi.advanceTimersByTimeAsync(5);
+    expect(got).toEqual([]);
+
+    leader.disconnect();
+    follower.disconnect();
+  });
 });
