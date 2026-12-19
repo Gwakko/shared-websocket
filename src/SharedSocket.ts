@@ -22,6 +22,8 @@ interface SharedSocketOptions {
    * answer the heartbeat ping. Default: disabled (legacy fire-and-forget).
    */
   heartbeatTimeout?: number;
+  /** Abandon a connection attempt that is not open after this many ms and retry. 0 = browser default. */
+  connectTimeout?: number;
   sendBuffer?: number;
   auth?: () => string | Promise<string>;
   authToken?: string;
@@ -59,6 +61,7 @@ export class SharedSocket implements Disposable {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   /** Timestamp of the last inbound message — drives the liveness watchdog. */
   private lastInboundAt = 0;
+  private connectTimer: ReturnType<typeof setTimeout> | null = null;
 
   private onMessageFns = new Set<EventHandler>();
   private onStateChangeFns = new Set<(state: SocketState) => void>();
@@ -67,9 +70,10 @@ export class SharedSocket implements Disposable {
   /** Persisted across attempts so the delay actually grows; reset on open/manual reconnect. */
   private backoffGen: Generator<number> | null = null;
 
-  private readonly opts: Required<Omit<SharedSocketOptions, 'auth' | 'authToken' | 'authParam' | 'guest' | 'authTransport' | 'authSubprotocolPrefix' | 'buildAuthFrame' | 'onAuthError' | 'pingPayload' | 'serialize' | 'deserialize' | 'authFailureCloseCodes' | 'heartbeatTimeout'>> & {
+  private readonly opts: Required<Omit<SharedSocketOptions, 'auth' | 'authToken' | 'authParam' | 'guest' | 'authTransport' | 'authSubprotocolPrefix' | 'buildAuthFrame' | 'onAuthError' | 'pingPayload' | 'serialize' | 'deserialize' | 'authFailureCloseCodes' | 'heartbeatTimeout' | 'connectTimeout'>> & {
     authFailureCloseCodes: ReadonlySet<number>;
     heartbeatTimeout: number;
+    connectTimeout: number;
     auth?: () => string | Promise<string>;
     authToken?: string;
     authParam: string;
@@ -95,6 +99,7 @@ export class SharedSocket implements Disposable {
       authFailureCloseCodes: new Set(options.authFailureCloseCodes ?? [SOCKET_DEFAULTS.AUTH_FAILURE_CLOSE_CODE]),
       heartbeatInterval: options.heartbeatInterval ?? SOCKET_DEFAULTS.HEARTBEAT_INTERVAL,
       heartbeatTimeout: options.heartbeatTimeout ?? 0,
+      connectTimeout: options.connectTimeout ?? 0,
       sendBuffer: options.sendBuffer ?? SOCKET_DEFAULTS.SEND_BUFFER,
       auth: options.auth,
       authToken: options.authToken,
@@ -139,9 +144,19 @@ export class SharedSocket implements Disposable {
     // connect()/reconnect() meanwhile. Opening a socket now would leak it.
     if (this.disposed || gen !== this.connectGen) return;
     const firstMessage = params.firstMessage;
-    this.ws = new WebSocket(params.url, params.protocols);
+    const attempt = new WebSocket(params.url, params.protocols);
+    this.ws = attempt;
+    this.clearConnectTimer();
+    if (this.opts.connectTimeout > 0) {
+      this.connectTimer = setTimeout(() => {
+        this.connectTimer = null;
+        // Still not open: abandon this attempt (4000 → the normal reconnect path).
+        if (this.ws === attempt && attempt.readyState === WebSocket.CONNECTING) attempt.close(4000, 'connect timeout');
+      }, this.opts.connectTimeout);
+    }
 
     this.ws.onopen = () => {
+      this.clearConnectTimer();
       // first-message auth goes out before ANYTHING else (state listeners and
       // the buffer flush below can enqueue frames); the socket is FIFO.
       if (firstMessage !== undefined) this.ws?.send(this.opts.serialize(firstMessage));
@@ -165,6 +180,7 @@ export class SharedSocket implements Disposable {
     };
 
     this.ws.onclose = (ev) => {
+      this.clearConnectTimer();
       this.stopHeartbeat();
       if (this.opts.authFailureCloseCodes.has(ev.code)) {
         // Auth-failure close code — don't burn retries with stale creds.
@@ -184,9 +200,17 @@ export class SharedSocket implements Disposable {
     };
   }
 
+  private clearConnectTimer(): void {
+    if (this.connectTimer) {
+      clearTimeout(this.connectTimer);
+      this.connectTimer = null;
+    }
+  }
+
   disconnect(): void {
     this.disposed = true;
     this.connectGen++;
+    this.clearConnectTimer();
     this.stopHeartbeat();
     this.clearReconnect();
 

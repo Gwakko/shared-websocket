@@ -1282,6 +1282,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
       authFailureCloseCodes: this.options.authFailureCloseCodes,
       heartbeatInterval: this.options.heartbeatInterval,
       heartbeatTimeout: this.options.heartbeatTimeout,
+      connectTimeout: this.options.connectTimeout,
       sendBuffer: this.options.sendBuffer,
       pingPayload: this.proto.ping,
     };

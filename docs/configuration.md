@@ -1167,3 +1167,16 @@ When the browser fires `online` while the leader socket is `reconnecting` or
 `failed`, the leader reconnects immediately instead of waiting for the next
 backoff attempt (retries spent while offline can otherwise leave it `failed`).
 An explicitly closed socket, and a connected or connecting one, are left alone.
+
+## connectTimeout
+
+```ts
+new SharedWebSocket(url, { connectTimeout: 10_000 }); // default: 0 (browser default)
+```
+
+Abandons a connection attempt that is not open after this many ms and retries
+through the normal backoff. Browsers can wait a minute or more on a black-holed
+network before failing an attempt. Works on the main thread and in Worker mode
+(the worker protocol's `connect` message now carries `connectTimeout`; the
+built-in and inline workers are updated, re-copy `socket.worker.template.txt`
+if you use your own worker).

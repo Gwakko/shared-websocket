@@ -45,6 +45,7 @@ export class WorkerSocket implements Disposable {
       authFailureCloseCodes?: number[];
       heartbeatInterval?: number;
       heartbeatTimeout?: number;
+      connectTimeout?: number;
       sendBuffer?: number;
       workerUrl?: string | URL;
       auth?: () => string | Promise<string>;
@@ -149,6 +150,7 @@ export class WorkerSocket implements Disposable {
       authFailureCloseCodes: this.options.authFailureCloseCodes ?? [1008],
       heartbeatInterval: this.options.heartbeatInterval ?? 30_000,
       heartbeatTimeout: this.options.heartbeatTimeout ?? 0,
+      connectTimeout: this.options.connectTimeout ?? 0,
       bufferSize: this.options.sendBuffer ?? 100,
       pingPayload: this.options.pingPayload,
     });
@@ -265,7 +267,7 @@ export class WorkerSocket implements Disposable {
     // In production, use a bundler (Vite, webpack) to handle worker imports
     const code = `
       let ws = null, state = 'closed', buffer = [], disposed = false;
-      let heartbeatTimer = null, reconnectTimer = null;
+      let heartbeatTimer = null, reconnectTimer = null, connectTimer = null, connectTimeout = 0;
       let url = '', protocols = [], shouldReconnect = true;
       let maxDelay = 30000, maxRetries = Infinity, hbInterval = 30000, hbTimeout = 0, lastInbound = 0, maxBuf = 100;
       let authFailCodes = new Set([1008]);
@@ -277,9 +279,12 @@ export class WorkerSocket implements Disposable {
         if (disposed) return;
         setState('connecting');
         ws = new WebSocket(url, protocols);
-        ws.onopen = () => { if (firstMessage !== undefined) ws.send(JSON.stringify(firstMessage)); attempts = 0; delay = 1000; lastInbound = Date.now(); setState('connected'); self.postMessage({ type: 'open' }); flush(); startHB(); };
+        const attempt = ws;
+        if (connectTimeout > 0) connectTimer = setTimeout(() => { connectTimer = null; if (ws === attempt && attempt.readyState === 0) attempt.close(4000, 'connect timeout'); }, connectTimeout);
+        ws.onopen = () => { clearCT(); if (firstMessage !== undefined) ws.send(JSON.stringify(firstMessage)); attempts = 0; delay = 1000; lastInbound = Date.now(); setState('connected'); self.postMessage({ type: 'open' }); flush(); startHB(); };
         ws.onmessage = (e) => { lastInbound = Date.now(); let d; try { d = JSON.parse(e.data); } catch { d = e.data; } self.postMessage({ type: 'message', data: d }); };
         ws.onclose = (e) => {
+          clearCT();
           stopHB();
           self.postMessage({ type: 'close', code: e.code, reason: e.reason });
           if (authFailCodes.has(e.code)) { setState('failed'); return; }
@@ -287,6 +292,7 @@ export class WorkerSocket implements Disposable {
         };
         ws.onerror = () => { self.postMessage({ type: 'error', message: 'error' }); };
       }
+      function clearCT() { if (connectTimer) { clearTimeout(connectTimer); connectTimer = null; } }
       function send(d) { if (state === 'connected' && ws?.readyState === 1) ws.send(JSON.stringify(d)); else if (buffer.length < maxBuf) buffer.push(d); }
       function flush() { const p = buffer.splice(0); p.forEach(send); }
       function startHB() { stopHB(); heartbeatTimer = setInterval(() => { if (hbTimeout > 0 && state === 'connected' && Date.now() - lastInbound > hbTimeout) { manualReconnect(); return; } if (ws?.readyState === 1) ws.send(pingPayload); }, hbInterval); }
@@ -308,7 +314,7 @@ export class WorkerSocket implements Disposable {
       }
       self.onmessage = (e) => {
         const c = e.data;
-        if (c.type === 'connect') { url = c.url; protocols = c.protocols || []; shouldReconnect = c.reconnect ?? true; maxDelay = c.reconnectMaxDelay || 30000; maxRetries = c.reconnectMaxRetries ?? Infinity; if (c.authFailureCloseCodes) authFailCodes = new Set(c.authFailureCloseCodes); hbInterval = c.heartbeatInterval || 30000; hbTimeout = c.heartbeatTimeout || 0; maxBuf = c.bufferSize || 100; if (c.pingPayload) pingPayload = JSON.stringify(c.pingPayload); refreshUrl = c.refreshUrl === true; firstMessage = c.firstMessage; connect(); }
+        if (c.type === 'connect') { url = c.url; protocols = c.protocols || []; shouldReconnect = c.reconnect ?? true; maxDelay = c.reconnectMaxDelay || 30000; maxRetries = c.reconnectMaxRetries ?? Infinity; if (c.authFailureCloseCodes) authFailCodes = new Set(c.authFailureCloseCodes); hbInterval = c.heartbeatInterval || 30000; hbTimeout = c.heartbeatTimeout || 0; connectTimeout = c.connectTimeout || 0; maxBuf = c.bufferSize || 100; if (c.pingPayload) pingPayload = JSON.stringify(c.pingPayload); refreshUrl = c.refreshUrl === true; firstMessage = c.firstMessage; connect(); }
         if (c.type === 'send') send(c.data);
         if (c.type === 'reconnect') { applyParams(c); manualReconnect(); }
         if (c.type === 'params') applyParams(c);

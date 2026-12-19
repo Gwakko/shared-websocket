@@ -137,6 +137,29 @@ describe.each(SOURCES)('worker protocol — %s', (_name, path) => {
     expect(MockWebSocket.instances.length).toBe(1);
   });
 
+  it('connectTimeout: abandons an attempt that never opens and retries', async () => {
+    const w = await load(path);
+    w.send({ type: 'connect', url: 'wss://x/', protocols: [], connectTimeout: 500, reconnectMaxDelay: 1000 });
+    const first = MockWebSocket.last();
+    await vi.advanceTimersByTimeAsync(499);
+    expect(MockWebSocket.instances).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(2);
+    expect(first.readyState).toBe(MockWebSocket.CLOSED);
+    await vi.advanceTimersByTimeAsync(3000); // backoff, then a fresh attempt
+    expect(MockWebSocket.instances.length).toBeGreaterThan(1);
+  });
+
+  it('connectTimeout: an attempt that opens in time is left alone', async () => {
+    const w = await load(path);
+    w.send({ type: 'connect', url: 'wss://x/', protocols: [], connectTimeout: 500 });
+    const sock = MockWebSocket.last();
+    await vi.advanceTimersByTimeAsync(300);
+    sock.open();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sock.readyState).toBe(MockWebSocket.OPEN);
+    expect(MockWebSocket.instances).toHaveLength(1);
+  });
+
   it('honours pingPayload on heartbeat', async () => {
     const w = await load(path);
     connect(w, { heartbeatInterval: 1000, pingPayload: { type: 'hello' } });

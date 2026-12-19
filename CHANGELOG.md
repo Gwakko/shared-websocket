@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`connectTimeout`** — abandon a connection attempt that has not opened after N ms and retry
+  via the normal backoff (main thread, built-in/inline worker and the worker template; re-copy the
+  template if you use it).
 - **`whenConnected({ timeout, signal })`** — promise that resolves once the connection is up.
 - **Reconnect on `online`** (`reconnectOnOnline`, default on) — the leader retries immediately
   when the network returns while `reconnecting` or `failed`, instead of waiting out the backoff.

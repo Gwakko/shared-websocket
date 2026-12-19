@@ -179,6 +179,12 @@ export interface SharedWebSocketOptions<TEvents extends EventMap = EventMap> {
    * `heartbeatInterval` (e.g. 2–3×). Default: disabled.
    */
   heartbeatTimeout?: number;
+  /**
+   * Give up on a connection attempt that has not opened after this many ms and
+   * retry through the normal backoff. Browsers can wait minutes on a black-holed
+   * network before failing. Default: 0 (browser default).
+   */
+  connectTimeout?: number;
   electionTimeout?: number;
   leaderHeartbeat?: number;
   leaderTimeout?: number;

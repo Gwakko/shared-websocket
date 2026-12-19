@@ -29,6 +29,7 @@ interface WorkerCommand {
   authFailureCloseCodes?: number[];
   heartbeatInterval?: number;
   heartbeatTimeout?: number;
+  connectTimeout?: number;
   bufferSize?: number;
   /** connect: ask the main thread for a fresh URL (token) before each automatic reconnect. */
   refreshUrl?: boolean;
@@ -52,6 +53,8 @@ let maxRetries = Infinity;
 let authFailureCloseCodes: Set<number> = new Set([1008]);
 let heartbeatInterval = 30_000;
 let heartbeatTimeout = 0;
+let connectTimeout = 0;
+let connectTimer: ReturnType<typeof setTimeout> | null = null;
 let lastInboundAt = 0;
 let maxBuffer = 100;
 let pingPayload: unknown = { type: 'ping' };
@@ -102,7 +105,17 @@ function doConnect() {
     return;
   }
 
+  const attempt = ws;
+  if (connectTimeout > 0) {
+    connectTimer = setTimeout(() => {
+      connectTimer = null;
+      // Still not open: abandon this attempt (4000 → the normal reconnect path).
+      if (ws === attempt && attempt.readyState === 0) attempt.close(4000, 'connect timeout');
+    }, connectTimeout);
+  }
+
   ws.onopen = () => {
+    clearConnectTimer();
     // Auth frame first — the socket is FIFO, so nothing can overtake it.
     if (firstMessage !== undefined && ws) ws.send(JSON.stringify(firstMessage));
     setState('connected');
@@ -126,6 +139,7 @@ function doConnect() {
   };
 
   ws.onclose = (ev) => {
+    clearConnectTimer();
     stopHeartbeat();
     self.postMessage({ type: 'close', code: ev.code, reason: ev.reason });
 
@@ -248,7 +262,15 @@ function manualReconnect() {
   doConnect();
 }
 
+function clearConnectTimer() {
+  if (connectTimer) {
+    clearTimeout(connectTimer);
+    connectTimer = null;
+  }
+}
+
 function clearReconnect() {
+  clearConnectTimer();
   awaitingUrl = false;
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);
@@ -268,6 +290,7 @@ self.onmessage = (ev: MessageEvent<WorkerCommand>) => {
       if (cmd.authFailureCloseCodes) authFailureCloseCodes = new Set(cmd.authFailureCloseCodes);
       if (cmd.heartbeatInterval) heartbeatInterval = cmd.heartbeatInterval;
       if (cmd.heartbeatTimeout) heartbeatTimeout = cmd.heartbeatTimeout;
+      if (cmd.connectTimeout !== undefined) connectTimeout = cmd.connectTimeout;
       if (cmd.bufferSize) maxBuffer = cmd.bufferSize;
       if (cmd.pingPayload !== undefined) pingPayload = cmd.pingPayload;
       refreshUrl = cmd.refreshUrl === true;
