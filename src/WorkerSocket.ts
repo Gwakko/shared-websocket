@@ -20,6 +20,9 @@ import type { SocketState, Unsubscribe, EventHandler } from './types';
 export class WorkerSocket implements Disposable {
   private worker: Worker | null = null;
   private _state: SocketState = 'closed';
+  private disposed = false;
+  /** Bumped per connect()/disconnect() so an in-flight connect can detect it was superseded. */
+  private connectGen = 0;
 
   private onMessageFns = new Set<EventHandler>();
   private onStateChangeFns = new Set<(state: SocketState) => void>();
@@ -53,6 +56,8 @@ export class WorkerSocket implements Disposable {
   }
 
   async connect(): Promise<void> {
+    if (this.disposed) return;
+    const gen = ++this.connectGen;
     // Resolve auth token before sending to worker (functions can't cross worker boundary)
     let authToken: string | undefined;
     if (this.options.auth) {
@@ -60,9 +65,11 @@ export class WorkerSocket implements Disposable {
         authToken = await this.options.auth();
       } catch {
         // auth() threw — pause reconnect until user provides fresh creds.
+        if (this.disposed || gen !== this.connectGen) return;
         this.setState('failed');
         return;
       }
+      if (this.disposed || gen !== this.connectGen) return;
       if (!authToken) {
         // Configured auth callback returned nothing — same fail-closed behavior.
         this.setState('failed');
@@ -78,6 +85,7 @@ export class WorkerSocket implements Disposable {
     // Create worker from inline blob if no workerUrl provided
     const workerUrl = this.options.workerUrl ?? this.createWorkerBlob();
 
+    this.worker?.terminate(); // never leave a previous worker (and its socket) running
     this.worker = new Worker(workerUrl, { type: 'module' });
 
     this.worker.onmessage = (ev: MessageEvent) => {
@@ -139,6 +147,8 @@ export class WorkerSocket implements Disposable {
   }
 
   disconnect(): void {
+    this.disposed = true;
+    this.connectGen++;
     this.worker?.postMessage({ type: 'disconnect' });
     setTimeout(() => {
       this.worker?.terminate();

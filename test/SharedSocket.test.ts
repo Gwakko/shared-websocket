@@ -100,3 +100,40 @@ describe('SharedSocket — reconnect backoff', () => {
     s[Symbol.dispose]();
   });
 });
+
+describe('SharedSocket — async auth() races', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const deferred = () => {
+    let resolve!: (t: string) => void;
+    const promise = new Promise<string>((r) => { resolve = r; });
+    return { promise, resolve };
+  };
+
+  it('does not open a socket if disposed while auth() is pending', async () => {
+    const d = deferred();
+    const s = new SharedSocket('wss://x', { auth: () => d.promise });
+    const p = s.connect();
+    s[Symbol.dispose]();
+    d.resolve('tok');
+    await p;
+    expect(MockWebSocket.instances.length).toBe(0);
+  });
+
+  it('a superseding reconnect() yields exactly one socket', async () => {
+    const first = deferred();
+    const second = deferred();
+    const queue = [first, second];
+    const s = new SharedSocket('wss://x', { auth: () => queue.shift()!.promise });
+    const p1 = s.connect();
+    s.reconnect(); // starts a second connect while the first awaits auth()
+    first.resolve('a');
+    second.resolve('b');
+    await p1;
+    await vi.advanceTimersByTimeAsync(5);
+    expect(MockWebSocket.instances.length).toBe(1);
+    expect(MockWebSocket.last().url).toContain('token=b');
+    s[Symbol.dispose]();
+  });
+});

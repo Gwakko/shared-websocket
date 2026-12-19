@@ -37,6 +37,8 @@ export class SharedSocket implements Disposable {
   private _state: SocketState = 'closed';
   private buffer: unknown[] = [];
   private disposed = false;
+  /** Bumped on every connect()/reconnect()/disconnect() so an in-flight connect can detect it was superseded. */
+  private connectGen = 0;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   /** Timestamp of the last inbound message — drives the liveness watchdog. */
@@ -93,6 +95,7 @@ export class SharedSocket implements Disposable {
   async connect(): Promise<void> {
     if (this.disposed) return;
 
+    const gen = ++this.connectGen;
     this.setState('connecting');
 
     let connectUrl: string;
@@ -101,9 +104,13 @@ export class SharedSocket implements Disposable {
     } catch {
       // auth() threw or returned no token — pause reconnect until user
       // provides fresh creds via ws.authenticate(token) or ws.reconnect().
+      if (this.disposed || gen !== this.connectGen) return;
       this.setState('failed');
       return;
     }
+    // auth() is async: we may have been disposed or superseded by a newer
+    // connect()/reconnect() meanwhile. Opening a socket now would leak it.
+    if (this.disposed || gen !== this.connectGen) return;
     this.ws = new WebSocket(connectUrl, this.opts.protocols);
 
     this.ws.onopen = () => {
@@ -148,6 +155,7 @@ export class SharedSocket implements Disposable {
 
   disconnect(): void {
     this.disposed = true;
+    this.connectGen++;
     this.stopHeartbeat();
     this.clearReconnect();
 
