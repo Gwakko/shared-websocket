@@ -47,7 +47,7 @@ const CHANNEL_KEY_SEP = '\u001e';
 interface SocketAdapter {
   readonly state: string;
   connect(): void | Promise<void>;
-  send(data: unknown): void;
+  send(data: unknown): boolean | void;
   reconnect(): void;
   disconnect(): void;
   onMessage(fn: EventHandler): Unsubscribe;
@@ -112,6 +112,8 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
    * re-promotion stacks another responder (duplicate server sends).
    */
   private requestResponderCleanup: Unsubscribe | null = null;
+  /** Incremented per 'connected' event; invalidates stale post-connect replays. */
+  private connectionSeq = 0;
 
   constructor(
     private readonly url: string,
@@ -212,12 +214,13 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
     this.cleanups.push(
       this.bus.subscribe<{ kind: FrameKind; payload: FramePayload; id?: string }>(BUS.DISPATCH, (msg) => {
         if (this.coordinator.isLeader && this.socket) {
-          this.framePipeline.transmit(msg.kind, msg.payload);
+          const result = this.framePipeline.transmit(msg.kind, msg.payload);
           // Tell the originator to drop the entry from its pending buffer.
-          // Always flush — even when transmit was a no-op (middleware drop,
-          // frameBuilder returned null) — there's no point retrying a
-          // permanently-dropped frame.
-          if (msg.id) this.bus.publish(BUS.DISPATCH_FLUSHED, { id: msg.id });
+          // Flush even when the frame was intentionally dropped (middleware,
+          // frameBuilder → null): retrying a permanently-dropped frame is
+          // pointless. But NOT when the socket couldn't take it (failed/closed):
+          // the originator keeps it and the next connect's replay re-sends it.
+          if (msg.id && result !== 'undeliverable') this.bus.publish(BUS.DISPATCH_FLUSHED, { id: msg.id });
         }
       }),
     );
@@ -1052,7 +1055,12 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
   private async onConnected(): Promise<void> {
     if (!this.socket) return;
     const socket = this.socket;
-    const stillValid = () => this.socket === socket;
+    // The same socket object survives reconnect(), so identity alone can't tell
+    // two consecutive 'connected' events apart. A per-connect token lets a
+    // superseded run bail out instead of replaying alongside the newer one
+    // (which double-sent follower frames on a fast reconnect).
+    const connection = ++this.connectionSeq;
+    const stillValid = () => this.socket === socket && this.connectionSeq === connection;
 
     // 1. Re-authenticate first so subsequent auth-channel joins succeed.
     this.auth.reauthenticate();

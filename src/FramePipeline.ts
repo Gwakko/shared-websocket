@@ -2,8 +2,18 @@ import type { EventProtocol, FrameKind, FramePayload, Logger, Middleware } from 
 
 /** The minimum a frame sink must expose for the pipeline to write to it. */
 interface FrameSink {
-  send(data: unknown): void;
+  /** Returns `false` when the frame could not be written or buffered (socket failed/closed). */
+  send(data: unknown): boolean | void;
 }
+
+/**
+ * Outcome of {@link FramePipeline.transmit}:
+ *  - `sent`          — written to (or buffered by) the socket
+ *  - `dropped`       — intentionally discarded by frameBuilder/middleware; never retry
+ *  - `undeliverable` — no usable socket right now; a caller with at-least-once
+ *                      semantics (Outbox) must keep the frame and retry later
+ */
+export type TransmitResult = 'sent' | 'dropped' | 'undeliverable';
 
 /**
  * Outgoing frame pipeline — the single place a structured `(kind, payload)` is
@@ -39,18 +49,18 @@ export class FramePipeline {
   }
 
   /** Build, run middleware, and write to the socket. No-op without a socket. */
-  transmit(kind: FrameKind, payload: FramePayload): void {
-    if (!this.socket) return;
+  transmit(kind: FrameKind, payload: FramePayload): TransmitResult {
+    if (!this.socket) return 'undeliverable';
     let frame: unknown = this.buildFrame(kind, payload);
     if (frame === null) {
       this.log.debug('[SharedWS] ✗ frameBuilder dropped frame', kind, this.frameLabel(kind, payload));
-      return;
+      return 'dropped';
     }
     for (const mw of this.middleware) {
       frame = mw(frame);
       if (frame === null) {
         this.log.debug('[SharedWS] ✗ outgoing dropped by middleware', kind, this.frameLabel(kind, payload));
-        return;
+        return 'dropped';
       }
     }
     // Auth frames carry a token — never log payload or wire frame.
@@ -59,7 +69,7 @@ export class FramePipeline {
     } else {
       this.log.debug('[SharedWS] → send', kind, this.frameLabel(kind, payload), { payload, frame });
     }
-    this.socket.send(frame);
+    return this.socket.send(frame) === false ? 'undeliverable' : 'sent';
   }
 
   /**

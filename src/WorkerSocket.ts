@@ -148,8 +148,11 @@ export class WorkerSocket implements Disposable {
     return parsed.toString().replace(/^http(s?):\/\//, 'ws$1://');
   }
 
-  send(data: unknown): void {
-    this.worker?.postMessage({ type: 'send', data });
+  /** Returns `false` when there is no worker or the socket gave up (`failed`). */
+  send(data: unknown): boolean {
+    if (!this.worker || this._state === 'failed') return false;
+    this.worker.postMessage({ type: 'send', data });
+    return true;
   }
 
   /** Manually trigger reconnect: resets retry counter, attempts a fresh connection. */

@@ -2,6 +2,7 @@ import './utils/disposable';
 import { generateId } from './utils/id';
 import { MessageBus } from './MessageBus';
 import { BUS, busPendingReply, WS_DEFAULTS } from './constants';
+import type { TransmitResult } from './FramePipeline';
 import type { FrameKind, FramePayload, Logger, Unsubscribe } from './types';
 
 interface OutboxEntry {
@@ -37,7 +38,7 @@ export class Outbox implements Disposable {
     private readonly bus: MessageBus,
     private readonly maxSize: number,
     /** Writes a frame to the live socket — supplied by the owner (FramePipeline). */
-    private readonly transmit: (kind: FrameKind, payload: FramePayload) => void,
+    private readonly transmit: (kind: FrameKind, payload: FramePayload) => TransmitResult,
     private readonly log: Logger,
   ) {
     // Originator drops its entry once the leader confirms the dispatch (or, on
@@ -99,7 +100,8 @@ export class Outbox implements Disposable {
 
     let sent = 0;
     for (const e of entries) {
-      this.transmit(e.kind, e.payload);
+      // Keep the entry if the socket couldn't take it — a later connect retries.
+      if (this.transmit(e.kind, e.payload) === 'undeliverable') continue;
       // Remove from own pending (publish doesn't echo to self) and tell any
       // other tab that originated the same id to drop it as well.
       this.pending.delete(e.id);

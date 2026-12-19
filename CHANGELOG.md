@@ -36,6 +36,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   character are dropped. `$auth:revoked` remains a server-driven event by design
   — make sure your server never relays user-supplied event names.
 
+- **Follower `send()` is no longer lost when the leader socket can't take it.**
+  The leader used to acknowledge (flush) a dispatch even if the socket was
+  `failed`/`closed` and silently discarded the frame. `transmit()` now reports
+  `sent` / `dropped` / `undeliverable`; undeliverable frames stay in the
+  originator's outbox and are replayed on the next connect. Intentional drops
+  (middleware / `frameBuilder` returning `null`) are still flushed.
+- **Fast reconnects no longer replay pending frames twice.** Overlapping
+  post-connect replays are now invalidated per connection.
+
 ## [0.17.3]
 
 ### Changed

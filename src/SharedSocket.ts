@@ -172,14 +172,19 @@ export class SharedSocket implements Disposable {
     this.setState('closed');
   }
 
-  send(data: unknown): void {
+  /** Returns `false` if the frame was neither written nor buffered (failed/closed/buffer full). */
+  send(data: unknown): boolean {
     if (this._state === 'connected' && this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(this.opts.serialize(data));
-    } else if (this._state === 'reconnecting' || this._state === 'connecting') {
+      return true;
+    }
+    if (this._state === 'reconnecting' || this._state === 'connecting') {
       if (this.buffer.length < this.opts.sendBuffer) {
         this.buffer.push(data);
+        return true;
       }
     }
+    return false;
   }
 
   onMessage(fn: EventHandler): Unsubscribe {
