@@ -343,3 +343,27 @@ not import `svelte`, and they attach socket listeners only while subscribed.
 <p>{$status.connected ? 'online' : 'offline'} · {$tick?.price}</p>
 <button on:click={() => ($theme = 'dark')}>Dark</button>
 ```
+
+## Observable adapter (`@gwakko/shared-websocket/observable`)
+
+Dependency-free observables for **Angular** (`async` pipe, `toSignal`), **RxJS**
+(`from(obs)`), **Solid** (`from(obs)`) or anything that speaks
+`subscribe(next | observer) → { unsubscribe }`. Listeners attach on the first
+subscriber and detach on the last.
+
+```ts
+import { eventStream, statusStream, syncStream } from '@gwakko/shared-websocket/observable';
+
+const tick$ = eventStream<Tick>(ws, 'trading.tick');   // latest event
+const status$ = statusStream(ws);                      // { connected, state, tabRole, isAuthenticated }
+const theme$ = syncStream(ws, 'theme', 'light');       // theme$.next('dark') syncs to all tabs
+```
+
+```html
+<!-- Angular -->
+@if ((status$ | async)?.connected) { online }
+```
+
+```ts
+const price = toSignal(eventStream<Tick>(ws, 'tick'));   // Angular signal
+```

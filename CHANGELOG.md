@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Observable adapter** (`@gwakko/shared-websocket/observable`): `eventStream`, `statusStream`,
+  `syncStream` — dependency-free observables for Angular (`async` pipe / `toSignal`), RxJS
+  and Solid (`from`).
 - **`unsync(key)` and `syncPersist`.** `unsync` deletes a synced key in every tab (and
   for late-joiners); the opt-in `syncPersist` stores `sync()` values in `localStorage`
   (or a custom storage, with a `keys` allow-list) so they survive reloads.

@@ -27,6 +27,11 @@
       "import": "./dist/svelte.js",
       "require": "./dist/svelte.cjs"
     },
+    "./observable": {
+      "types": "./dist/adapters/observable/index.d.ts",
+      "import": "./dist/observable.js",
+      "require": "./dist/observable.cjs"
+    },
     "./sync": {
       "types": "./dist/sync.d.ts",
       "import": "./dist/sync.js",
@@ -70,6 +75,8 @@
     "react",
     "vue",
     "svelte",
+    "angular",
+    "rxjs",
     "web-worker",
     "sync"
   ],
