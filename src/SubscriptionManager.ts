@@ -1,6 +1,5 @@
-import { callAll } from './utils/safe';
+import { callAll, reportHandlerError } from './utils/safe';
 import './utils/disposable';
-import { reportHandlerError } from './utils/safe';
 import type { EventHandler, StreamOptions, Unsubscribe } from './types';
 
 export class SubscriptionManager implements Disposable {

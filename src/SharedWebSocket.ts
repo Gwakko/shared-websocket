@@ -1151,9 +1151,10 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
         // default builder joins as `${channel}:${event}` for back-compat.
         // Per-event serializers are keyed on the joined name (legacy).
         const joined = `${name}:${event}`;
+        self.sendLimiter?.check(joined, data);
         const eventSerializer = self.serializers.get(joined) ?? self.serializers.get(event);
         const serializedData = eventSerializer ? eventSerializer(data) : data;
-        self.dispatch('event', { event, data: serializedData, channel: name });
+        self.dispatch('event', { event, data: serializedData, channel: name, extras: self.withIdempotencyKey(undefined) });
       },
       stream(event: string, signal?: AbortSignal, options?: StreamOptions): AsyncGenerator<unknown> {
         return self.subs.stream(key(event), signal, options);
@@ -1445,7 +1446,13 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
     // replay window belong to THIS connection and need no catch-up.
     const resumeFrom = this._lastEventId;
     // 1. Re-authenticate first so subsequent auth-channel joins succeed.
-    this.auth.reauthenticate();
+    // With the 'first-message' transport the connect itself already carried the
+    // token (auth()/authToken) as the first frame, so a second login would be a duplicate.
+    const loggedInOnConnect =
+      this.options.authTransport === 'first-message' &&
+      !this.guest &&
+      Boolean(this.options.auth || (this.options.authToken && !this.staticTokenCleared));
+    if (!loggedInOnConnect) this.auth.reauthenticate();
     // 2. Replay the union of channels/topics across all surviving tabs.
     await this.subscriptions.replay(stillValid);
     // 2b. Ask the server to replay what this app missed while disconnected.

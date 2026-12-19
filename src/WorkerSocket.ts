@@ -305,7 +305,7 @@ export class WorkerSocket implements Disposable {
       function clearCT() { if (connectTimer) { clearTimeout(connectTimer); connectTimer = null; } }
       function send(d) { if (state === 'connected' && ws?.readyState === 1) ws.send(JSON.stringify(d)); else if (buffer.length < maxBuf) buffer.push({ d, at: Date.now() }); }
       function flush() { const p = buffer.splice(0); const now = Date.now(); p.forEach((i) => { if (messageTtl > 0 && now - i.at > messageTtl) { self.postMessage({ type: 'expired', data: i.d }); return; } send(i.d); }); }
-      function startHB() { stopHB(); heartbeatTimer = setInterval(() => { if (hbTimeout > 0 && state === 'connected' && Date.now() - lastInbound > hbTimeout) { manualReconnect(); return; } if (ws?.readyState === 1) ws.send(pingPayload); }, hbInterval); }
+      function startHB() { stopHB(); heartbeatTimer = setInterval(() => { if (hbTimeout > 0 && state === 'connected' && Date.now() - lastInbound > hbTimeout) { manualReconnect(true); return; } if (ws?.readyState === 1) ws.send(pingPayload); }, hbInterval); }
       function stopHB() { if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; } }
       function reconnect() {
         attempts++;
@@ -315,11 +315,12 @@ export class WorkerSocket implements Disposable {
         reconnectTimer = setTimeout(() => { if (disposed) return; if (refreshUrl) { awaitingUrl = true; self.postMessage({ type: 'url-request' }); } else connect(); }, Math.min(delay + j, maxDelay));
         delay = Math.min(delay * 2, maxDelay);
       }
-      function manualReconnect() {
+      function manualReconnect(refresh) {
         if (disposed) return;
         if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
         awaitingUrl = false; attempts = 0; delay = 1000;
         if (ws) { ws.onclose = null; ws.onmessage = null; ws.onerror = null; if (ws.readyState < 2) ws.close(1000, 'manual reconnect'); ws = null; }
+        if (refresh && refreshUrl) { setState('reconnecting'); awaitingUrl = true; self.postMessage({ type: 'url-request' }); return; }
         connect();
       }
       self.onmessage = (e) => {

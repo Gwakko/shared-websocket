@@ -137,6 +137,17 @@ describe.each(SOURCES)('worker protocol — %s', (_name, path) => {
     expect(MockWebSocket.instances.length).toBe(1);
   });
 
+  it('heartbeat watchdog reconnect asks for a fresh URL instead of reusing the stale one', async () => {
+    const w = await load(path);
+    connect(w, { refreshUrl: true, heartbeatInterval: 500, heartbeatTimeout: 1000 });
+    const before = MockWebSocket.instances.length;
+    await vi.advanceTimersByTimeAsync(4000); // silence → watchdog fires
+    expect(w.urlRequests()).toBeGreaterThanOrEqual(1);
+    expect(MockWebSocket.instances.length).toBe(before); // never reconnected with the old URL
+    w.send({ type: 'url', url: 'wss://x/?token=new' });
+    expect(MockWebSocket.last().url).toBe('wss://x/?token=new');
+  });
+
   it('connectTimeout: abandons an attempt that never opens and retries', async () => {
     const w = await load(path);
     w.send({ type: 'connect', url: 'wss://x/', protocols: [], connectTimeout: 500, reconnectMaxDelay: 1000 });

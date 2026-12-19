@@ -89,7 +89,12 @@ export function socketStatus(ws: SharedWebSocket): Readable<SocketStatus> {
       ws.onAuthChange(refresh),
     ];
     refresh();
-    return () => unsubs.forEach((u) => u());
+    // Safety net for transitions without an event (e.g. 'connecting').
+    const interval = setInterval(refresh, 1000);
+    return () => {
+      clearInterval(interval);
+      unsubs.forEach((u) => u());
+    };
   });
 }
 
@@ -103,7 +108,8 @@ export function socketStatus(ws: SharedWebSocket): Readable<SocketStatus> {
 export function socketSync<T>(ws: SharedWebSocket, key: string, initial: T): Writable<T> {
   const store = createStore<T>(
     () => ws.getSync<T>(key) ?? initial,
-    (set) => ws.onSync<T>(key, (v) => set(v)),
+    // `undefined` means the key was removed with unsync(): fall back to `initial`.
+    (set) => ws.onSync<T | undefined>(key, (v) => set(v === undefined ? initial : v)),
   );
   return {
     subscribe: store.subscribe,

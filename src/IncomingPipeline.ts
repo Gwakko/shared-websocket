@@ -89,7 +89,9 @@ export class IncomingPipeline {
     if (validate) {
       let ok = false;
       try {
-        ok = validate(payload) === true;
+        const result: unknown = validate(payload);
+        // Truthy counts as valid; an async (thenable) validator can't be awaited here, so reject it.
+        ok = Boolean(result) && typeof (result as { then?: unknown }).then !== 'function';
       } catch {
         ok = false;
       }

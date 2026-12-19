@@ -209,7 +209,9 @@ function startHeartbeat() {
   heartbeatTimer = setInterval(() => {
     // Liveness watchdog — reconnect if nothing inbound within the window.
     if (heartbeatTimeout > 0 && state === 'connected' && Date.now() - lastInboundAt > heartbeatTimeout) {
-      manualReconnect();
+      // Not a user-requested reconnect: the token may have changed (logout, refresh),
+      // so ask the main thread for fresh params instead of reusing the old URL/frame.
+      manualReconnect(true);
       return;
     }
     if (ws?.readyState === WebSocket.OPEN) {
@@ -251,7 +253,7 @@ function scheduleReconnect() {
   backoffDelay = Math.min(backoffDelay * 2, maxDelay);
 }
 
-function manualReconnect() {
+function manualReconnect(refresh = false) {
   if (disposed) return;
   clearReconnect();
   reconnectAttempts = 0;
@@ -267,6 +269,12 @@ function manualReconnect() {
     ws = null;
   }
 
+  if (refresh && refreshUrl) {
+    setState('reconnecting');
+    awaitingUrl = true;
+    self.postMessage({ type: 'url-request' });
+    return;
+  }
   doConnect();
 }
 

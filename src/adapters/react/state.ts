@@ -32,6 +32,10 @@ export function useSocketSync<T>(
 
   useEffect(() => {
     if (!socket) return;
+    // The socket can appear after the first render and a restored (syncPersist)
+    // value never fires an event, so read the current value once.
+    const current = socket.getSync<T>(key);
+    if (current !== undefined) setValue(current);
     return socket.onSync<T | undefined>(key, onSync);
   }, [socket, key]);
 

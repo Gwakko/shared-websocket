@@ -4,6 +4,23 @@ All notable changes to `@gwakko/shared-websocket` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **`useSocketSync` (React) with `syncPersist`:** the restored value is shown even when the socket
+  appears after the first render (it used to stay on `initialValue`).
+- **`channel().send()`** now enforces `sendLimits` and stamps `idempotencyField` like `send()`.
+- **Worker + `auth()`:** a `heartbeatTimeout` reconnect asks the main thread for fresh connect
+  params (it reused the old URL / auth frame, so a logged-out user could silently return
+  authenticated). The inline and built-in workers are fixed; the template already reconnected via
+  the normal path.
+- **Svelte:** `socketSync` falls back to its initial value after `unsync()` (it emitted
+  `undefined`); `socketStatus` has a 1s safety-net refresh so `connecting` is reflected.
+- **`validate()`** accepts any truthy result (not only `true`); a Promise-returning validator is
+  rejected since it cannot be awaited.
+- **`authTransport: 'first-message'`:** the login frame is no longer sent twice per connect.
+
 ## [0.22.0] - 2026-12-19
 
 ### Added
