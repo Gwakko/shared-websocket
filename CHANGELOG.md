@@ -4,7 +4,7 @@ All notable changes to `@gwakko/shared-websocket` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.20.0] - 2026-12-19
+## [0.21.0] - 2026-12-19
 
 ### Added
 
@@ -55,22 +55,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `signal.reason`, cleans up timers/listeners on leader and follower, and sends
   nothing if already aborted. New second generic `SharedWebSocket<Events, Requests>`
   types `request()` payload/response per event; exports `RequestMap`, `RequestOptions`.
-- **`authTransport`: keep the connect token out of the URL.** New option
-  `authTransport: 'query' | 'subprotocol' | 'first-message'` (default `'query'`,
-  unchanged behaviour). `'subprotocol'` sends `bearer.<token>` (prefix via
-  `authSubprotocolPrefix`) in `Sec-WebSocket-Protocol`; `'first-message'` opens a
-  token-free URL and sends the `auth-login` frame — built through your
-  `frameBuilder` and outgoing middleware — as the very first message, before any
-  buffered frame. Works on the main thread and in Worker mode (the worker
-  protocol's `connect` / `url` / `reconnect` messages now also carry `protocols`
-  and `firstMessage`; the built-in worker, the inline worker and the template
-  are updated — re-copy the template if you use it). `auth()` is re-resolved on
-  every reconnect in all transports. A token that can't be carried by the chosen
-  transport (or an auth frame dropped by middleware) fails closed with the
-  `failed` state and a token-free `debug` log. See *Auth transport* in
-  `docs/api-reference.md` for the server-side requirements.
 
 ### Fixed
+
 - **A tab opened after the others now catches up on shared state.** `sync()`
   values and the auth state only travelled as live broadcasts, so a tab opened
   later started empty: `getSync()` blank, `isAuthenticated === false`, and — after
@@ -125,6 +112,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   called until the next login. New worker command `params` (built-in worker,
   inline worker and template) updates the next reconnect's URL without touching
   the live socket.
+
+## [0.20.0] - 2026-12-19
+
+### Added
+
+- **`authTransport`: keep the connect token out of the URL.** New option
+  `authTransport: 'query' | 'subprotocol' | 'first-message'` (default `'query'`,
+  unchanged behaviour). `'subprotocol'` sends `bearer.<token>` (prefix via
+  `authSubprotocolPrefix`) in `Sec-WebSocket-Protocol`; `'first-message'` opens a
+  token-free URL and sends the `auth-login` frame — built through your
+  `frameBuilder` and outgoing middleware — as the very first message, before any
+  buffered frame. Works on the main thread and in Worker mode (the worker
+  protocol's `connect` / `url` / `reconnect` messages now also carry `protocols`
+  and `firstMessage`; the built-in worker, the inline worker and the template
+  are updated — re-copy the template if you use it). `auth()` is re-resolved on
+  every reconnect in all transports. A token that can't be carried by the chosen
+  transport (or an auth frame dropped by middleware) fails closed with the
+  `failed` state and a token-free `debug` log. See *Auth transport* in
+  `docs/api-reference.md` for the server-side requirements.
+
+### Security
+
+- **A static `authToken` is no longer reused after logout or revocation.**
+  `deauthenticate()` (from any tab) and server `$auth:revoked` now drop it, so
+  later reconnects — main thread and Worker — don't silently re-authenticate via
+  the URL / subprotocol. The live connection stays open. New worker command
+  `params` (built-in worker, inline worker and template) updates the next
+  reconnect's URL without touching the live socket. An `auth()` callback is still
+  the app's to control.
 - **The runtime auth token no longer lives in the app-visible sync store.**
   It was stored under the internal `$auth:token` sync key, readable via
   `getSync()` / `onSync()` and overwritable via `sync()`. It is now a private field

@@ -1,7 +1,7 @@
 {
   "name": "@gwakko/shared-websocket",
-  "version": "0.20.0",
-  "description": "Share ONE WebSocket connection across browser tabs \u2014 leader election, BroadcastChannel sync, optional Web Worker",
+  "version": "0.21.0",
+  "description": "Share ONE WebSocket connection across browser tabs — leader election, BroadcastChannel sync, optional Web Worker",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
