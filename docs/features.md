@@ -712,6 +712,20 @@ usePush('order.created', {
 
 ### Browser Notification API — native OS notifications
 
+> **Ask for permission from a user gesture.** `push()` does not prompt by itself —
+> browsers ignore or suppress `Notification.requestPermission()` unless it runs inside
+> a click/tap handler. Call `ws.requestNotificationPermission()` from one (it resolves
+> with `'granted' | 'denied' | 'default'`, or `'unsupported'`; it never rejects):
+>
+> ```typescript
+> enableAlertsButton.addEventListener('click', async () => {
+>   if ((await ws.requestNotificationPermission()) === 'granted') showToast('Alerts enabled');
+> });
+> ```
+>
+> Until permission is `granted`, native notifications are silently skipped (custom
+> `render` is unaffected).
+
 ```typescript
 // Vanilla — browser native (default: target 'leader' — one notification, not N)
 ws.push('notification', {

@@ -133,3 +133,41 @@ describe('SubscriptionManager', () => {
     });
   });
 });
+
+describe('SubscriptionManager.off', () => {
+  it('off(event, handler) also removes a handler registered with once()', () => {
+    const subs = new SubscriptionManager();
+    const seen: unknown[] = [];
+    const handler = (d: unknown) => seen.push(d);
+    subs.once('e', handler);
+    subs.off('e', handler);
+    subs.emit('e', 1);
+    expect(seen).toEqual([]);
+  });
+
+  it('off(event, handler) removes both on() and once() registrations of that handler, and only that handler', () => {
+    const subs = new SubscriptionManager();
+    const a: unknown[] = [];
+    const b: unknown[] = [];
+    const ha = (d: unknown) => a.push(d);
+    const hb = (d: unknown) => b.push(d);
+    subs.on('e', ha);
+    subs.once('e', ha);
+    subs.once('e', hb);
+    subs.off('e', ha);
+    subs.emit('e', 1);
+    expect(a).toEqual([]);
+    expect(b).toEqual([1]);
+  });
+
+  it('a fired once() handler is gone and off() afterwards is harmless', () => {
+    const subs = new SubscriptionManager();
+    const seen: unknown[] = [];
+    const h = (d: unknown) => seen.push(d);
+    subs.once('e', h);
+    subs.emit('e', 1);
+    subs.emit('e', 2);
+    expect(() => subs.off('e', h)).not.toThrow();
+    expect(seen).toEqual([1]);
+  });
+});

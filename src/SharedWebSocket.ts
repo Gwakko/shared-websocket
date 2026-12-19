@@ -997,6 +997,20 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
     return this.pushManager.push(event, config);
   }
 
+  /**
+   * Ask the user for permission to show native notifications (`ws.push` with a
+   * `title`). `push()` no longer prompts by itself — call this from a user
+   * gesture such as a button click, or the browser will ignore it.
+   *
+   * @example
+   * enableAlertsButton.onclick = async () => {
+   *   if ((await ws.requestNotificationPermission()) === 'granted') showToast('Alerts on');
+   * };
+   */
+  requestNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {
+    return this.pushManager.requestPermission();
+  }
+
   disconnect(): void {
     this[Symbol.dispose]();
   }

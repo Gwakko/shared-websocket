@@ -268,3 +268,61 @@ describe('authTransport — WorkerSocket (main thread side)', () => {
     s[Symbol.dispose]();
   });
 });
+
+describe('WorkerSocket — inline worker object URL', () => {
+  class FakeWorker {
+    static instances: FakeWorker[] = [];
+    onmessage: ((ev: MessageEvent) => void) | null = null;
+    constructor() { FakeWorker.instances.push(this); }
+    postMessage() {}
+    terminate() {}
+  }
+  let created: string[];
+  let revoked: string[];
+  const origCreate = URL.createObjectURL;
+  const origRevoke = URL.revokeObjectURL;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeWorker.instances = [];
+    created = [];
+    revoked = [];
+    vi.stubGlobal('Worker', FakeWorker);
+    URL.createObjectURL = (() => { const u = `blob:inline-${created.length}`; created.push(u); return u; }) as typeof URL.createObjectURL;
+    URL.revokeObjectURL = ((u: string) => { revoked.push(u); }) as typeof URL.revokeObjectURL;
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    URL.createObjectURL = origCreate;
+    URL.revokeObjectURL = origRevoke;
+  });
+
+  it('is revoked once the worker has loaded (its first message)', async () => {
+    const s = new WorkerSocket('wss://x/ws');
+    await s.connect();
+    expect(created).toHaveLength(1);
+    expect(revoked).toEqual([]); // still needed until the script is fetched
+
+    FakeWorker.instances[0].onmessage!({ data: { type: 'state', state: 'connecting' } } as MessageEvent);
+    expect(revoked).toEqual([created[0]]);
+    s[Symbol.dispose]();
+    expect(revoked).toHaveLength(1); // not revoked twice
+  });
+
+  it('is revoked on disconnect if the worker never answered', async () => {
+    const s = new WorkerSocket('wss://x/ws');
+    await s.connect();
+    s.disconnect();
+    expect(revoked).toEqual([created[0]]);
+  });
+
+  it('a user-supplied workerUrl is never touched', async () => {
+    const s = new WorkerSocket('wss://x/ws', { workerUrl: 'w.js' });
+    await s.connect();
+    FakeWorker.instances[0].onmessage!({ data: { type: 'state', state: 'connecting' } } as MessageEvent);
+    s.disconnect();
+    expect(created).toEqual([]);
+    expect(revoked).toEqual([]);
+  });
+});

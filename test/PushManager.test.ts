@@ -104,3 +104,51 @@ describe('PushManager — native notifications', () => {
     expect(MockNotification.instances.length).toBe(0);
   });
 });
+
+describe('PushManager — notification permission needs a user gesture', () => {
+  afterEach(() => {
+    delete (globalThis as { Notification?: unknown }).Notification;
+  });
+
+  /** A Notification stub whose permission/prompt we can observe. */
+  function stub(permission: NotificationPermission, onRequest?: () => Promise<NotificationPermission>) {
+    const calls = { request: 0 };
+    const N = class {
+      static permission = permission;
+      static requestPermission = () => {
+        calls.request++;
+        return onRequest ? onRequest() : Promise.resolve('granted' as NotificationPermission);
+      };
+    };
+    (globalThis as { Notification?: unknown }).Notification = N;
+    return calls;
+  }
+
+  it('push() with a title does NOT prompt by itself', () => {
+    const calls = stub('default');
+    harness({ leader: true, active: true }).pm.push('evt', { title: 'Hi' });
+    expect(calls.request).toBe(0);
+  });
+
+  it('requestPermission() prompts when undecided and returns the answer', async () => {
+    const calls = stub('default');
+    const { pm } = harness({ leader: true, active: true });
+    await expect(pm.requestPermission()).resolves.toBe('granted');
+    expect(calls.request).toBe(1);
+  });
+
+  it('requestPermission() does not re-prompt once decided', async () => {
+    const calls = stub('denied');
+    const { pm } = harness({ leader: true, active: true });
+    await expect(pm.requestPermission()).resolves.toBe('denied');
+    expect(calls.request).toBe(0);
+  });
+
+  it("requestPermission() reports 'unsupported' without the API and never rejects", async () => {
+    const { pm } = harness({ leader: true, active: true });
+    await expect(pm.requestPermission()).resolves.toBe('unsupported');
+
+    stub('default', () => Promise.reject(new Error('blocked')));
+    await expect(pm.requestPermission()).resolves.toBe('default');
+  });
+});

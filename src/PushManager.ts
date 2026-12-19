@@ -40,6 +40,22 @@ export interface PushManagerDeps {
 export class PushManager {
   constructor(private readonly deps: PushManagerDeps) {}
 
+  /**
+   * Ask the user for permission to show native notifications. Call this from a
+   * user gesture (a click/tap handler) — browsers ignore or block it otherwise.
+   * Resolves with the resulting permission, or `'unsupported'` where the
+   * Notification API doesn't exist. Never rejects.
+   */
+  async requestPermission(): Promise<NotificationPermission | 'unsupported'> {
+    if (typeof Notification === 'undefined') return 'unsupported';
+    if (Notification.permission !== 'default') return Notification.permission;
+    try {
+      return await Notification.requestPermission();
+    } catch {
+      return Notification.permission;
+    }
+  }
+
   push<T = unknown>(event: string, config: PushConfig<T>): Unsubscribe {
     const useNativeNotification = !!config.title;
 
@@ -47,9 +63,10 @@ export class PushManager {
     const renderTarget = config.target ?? 'active';
     const nativeTarget = config.target ?? 'leader';
 
-    if (useNativeNotification && typeof Notification !== 'undefined' && Notification.permission === 'default') {
-      Notification.requestPermission();
-    }
+    // NOTE: no permission prompt here. Browsers (Safari, Firefox, and Chrome's
+    // quiet UI) ignore or suppress `Notification.requestPermission()` unless it
+    // runs inside a user gesture, and registering a push handler is not one.
+    // Call `requestPermission()` from a click handler instead.
 
     return this.deps.on(event, ((data: unknown) => {
       const typed = data as T;

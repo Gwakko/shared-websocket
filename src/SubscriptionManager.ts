@@ -12,6 +12,8 @@ export class SubscriptionManager implements Disposable {
    */
   private lastMessages = new Map<string, unknown>();
   private static readonly MAX_LAST_MESSAGES = 1000;
+  /** once() wrapper → the caller's original handler, so `off(event, original)` can find it. */
+  private readonly onceOriginals = new WeakMap<EventHandler, EventHandler>();
 
   on(event: string, handler: EventHandler): Unsubscribe {
     let set = this.handlers.get(event);
@@ -28,13 +30,20 @@ export class SubscriptionManager implements Disposable {
       unsub();
       handler(data, raw);
     };
+    this.onceOriginals.set(wrapper, handler);
     const unsub = this.on(event, wrapper);
     return unsub;
   }
 
   off(event: string, handler?: EventHandler): void {
     if (handler) {
-      this.handlers.get(event)?.delete(handler);
+      const set = this.handlers.get(event);
+      if (!set) return;
+      set.delete(handler);
+      // Also drop once() registrations made with this handler.
+      for (const fn of [...set]) {
+        if (this.onceOriginals.get(fn) === handler) set.delete(fn);
+      }
     } else {
       this.handlers.delete(event);
     }

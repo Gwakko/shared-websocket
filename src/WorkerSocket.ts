@@ -23,6 +23,8 @@ export class WorkerSocket implements Disposable {
   private worker: Worker | null = null;
   private _state: SocketState = 'closed';
   private disposed = false;
+  /** Object URL of the inline worker, revoked once the worker has loaded (or on disconnect). */
+  private blobUrl: string | null = null;
   /** Guest mode: connects carry no token and `auth()` is not called. */
   private guest: boolean;
   /** A static `authToken` that was logged out / revoked never comes back (only `auth()` resumes). */
@@ -89,6 +91,9 @@ export class WorkerSocket implements Disposable {
 
     // Create worker from inline blob if no workerUrl provided
     const workerUrl = this.options.workerUrl ?? this.createWorkerBlob();
+    const ownedBlobUrl = this.options.workerUrl ? null : String(workerUrl);
+    this.revokeBlobUrl(); // a previous worker's URL, if any
+    this.blobUrl = ownedBlobUrl;
 
     this.worker?.terminate(); // never leave a previous worker (and its socket) running
     const worker = new Worker(workerUrl, { type: 'module' });
@@ -96,6 +101,7 @@ export class WorkerSocket implements Disposable {
 
     worker.onmessage = (ev: MessageEvent) => {
       const msg = ev.data;
+      this.revokeBlobUrl(); // the first message proves the script has loaded
 
       switch (msg.type) {
         case 'state':
@@ -225,7 +231,15 @@ export class WorkerSocket implements Disposable {
     );
   }
 
+  /** Release the inline worker's object URL (it holds the script in memory until revoked). */
+  private revokeBlobUrl(): void {
+    if (!this.blobUrl) return;
+    URL.revokeObjectURL(this.blobUrl);
+    this.blobUrl = null;
+  }
+
   disconnect(): void {
+    this.revokeBlobUrl();
     this.disposed = true;
     this.connectGen++;
     this.worker?.postMessage({ type: 'disconnect' });

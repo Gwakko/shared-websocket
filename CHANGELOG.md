@@ -48,6 +48,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `false` while disconnected (which is what `useSocketStatus().connected` should
   have shown).
 
+- **Native-notification permission is no longer requested from `push()`.**
+  `Notification.requestPermission()` was called whenever `push()` registered a
+  handler with a `title` — never inside a user gesture, so Safari/Firefox ignore
+  it and Chrome's quiet UI suppresses it. New `ws.requestNotificationPermission()`
+  (resolves `'granted' | 'denied' | 'default' | 'unsupported'`, never rejects) is
+  meant to be called from a click handler. **Behaviour change:** apps that relied
+  on the automatic prompt must call it; until permission is `granted` native
+  notifications are skipped (custom `render` is unaffected).
+- **`off(event, handler)` now removes handlers registered with `once()`.** The
+  internal once-wrapper hid the original handler from `off`, so it could not be
+  removed before firing.
+- **The inline worker's object URL is revoked** once the worker has loaded (or on
+  disconnect) instead of living in memory for the page's lifetime.
+
 ### Security
 
 - **Logout and revocation now switch the connection to guest mode.**
