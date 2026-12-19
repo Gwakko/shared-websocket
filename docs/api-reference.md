@@ -271,3 +271,15 @@ const { name } = await ws.request('user.get', { id: 1 }); // typed
 ```
 
 Event names not in the map still work via `request<T>(event, data)`.
+
+## validate(): reject malformed incoming events
+
+```ts
+ws.validate('trading.tick', (d): d is Tick => TickSchema.safeParse(d).success);
+const ws = new SharedWebSocket<Events>(url, { onInvalid: (event, data) => report(event, data) });
+```
+
+Runs on the leader after deserialize and before fan-out: a payload for which
+the validator returns `false` (or throws) is dropped in every tab and passed to
+`onInvalid`. Events without a validator are untouched. The type-guard overload
+requires the guard to match `Events[K]`.

@@ -223,6 +223,8 @@ export interface SharedWebSocketOptions<TEvents extends EventMap = EventMap> {
   debug?: boolean;
   /** Custom logger (default: console). Supports any logger with debug/info/warn/error. */
   logger?: Logger;
+  /** Called when an incoming frame is dropped by a `validate()` rule. */
+  onInvalid?: (event: string, data: unknown) => void;
   /**
    * Custom serializer for outgoing messages (default: JSON.stringify).
    * Use for MessagePack, Protobuf, or any binary format.

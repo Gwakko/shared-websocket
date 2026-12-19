@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`validate(event, guard)` for incoming events.** Payloads failing the guard (or
+  throwing) are dropped on the leader before reaching any tab; the new `onInvalid`
+  option is notified. The type-guard overload ties the guard to `Events[K]`.
 - **`request()` accepts an `AbortSignal` and typed pairs.** The third argument may be
   `{ timeout?, signal? }` (a plain number still works). Abort rejects with
   `signal.reason`, cleans up timers/listeners on leader and follower, and sends

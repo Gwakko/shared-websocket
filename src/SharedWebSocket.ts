@@ -156,6 +156,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
     // transmit, which writes to whatever socket the pipeline currently holds.
     this.framePipeline = new FramePipeline(this.proto, this.log);
     this.incoming = new IncomingPipeline(this.proto, this.log);
+    this.incoming.onInvalid = options?.onInvalid;
     this.outbox = new Outbox(
       this.bus,
       options.outboundBufferSize ?? WS_DEFAULTS.OUTBOUND_BUFFER_SIZE,
@@ -620,6 +621,25 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
    */
   deserializer(event: string, fn: (data: unknown) => unknown): this {
     this.incoming.deserializer(event, fn);
+    return this;
+  }
+
+  // ─── Incoming Validation ─────────────────────────────
+
+  /**
+   * Validate the payload of an incoming event before it reaches any handler.
+   * Runs on the leader after deserialize; when `fn` returns `false` (or
+   * throws) the frame is dropped in every tab and `onInvalid` is notified.
+   * Accepts a type guard, so it composes with schema libraries
+   * (`(d): d is Tick => TickSchema.safeParse(d).success`).
+   *
+   * @example
+   * ws.validate('trading.tick', (d): d is Tick => typeof (d as Tick)?.price === 'number');
+   */
+  validate<K extends keyof TEvents & string>(event: K, fn: (data: unknown) => data is TEvents[K]): this;
+  validate(event: string, fn: (data: unknown) => boolean): this;
+  validate(event: string, fn: (data: unknown) => boolean): this {
+    this.incoming.validator(event, fn);
     return this;
   }
 

@@ -22,6 +22,9 @@ export interface IncomingEnvelope {
 export class IncomingPipeline {
   private readonly middleware: Middleware[] = [];
   private readonly deserializers = new Map<string, (data: unknown) => unknown>();
+  private readonly validators = new Map<string, (data: unknown) => boolean>();
+  /** Called with `(event, data)` whenever a validator rejects a frame. */
+  onInvalid?: (event: string, data: unknown) => void;
 
   constructor(
     private readonly proto: EventProtocol,
@@ -36,6 +39,14 @@ export class IncomingPipeline {
   /** Register a per-event deserializer, applied after global deserialize. */
   deserializer(event: string, fn: (data: unknown) => unknown): void {
     this.deserializers.set(event, fn);
+  }
+
+  /**
+   * Register a per-event validator, run after deserialize. Returning `false`
+   * (or throwing) drops the frame before it reaches any tab's handlers.
+   */
+  validator(event: string, fn: (data: unknown) => boolean): void {
+    this.validators.set(event, fn);
   }
 
   /**
@@ -66,6 +77,25 @@ export class IncomingPipeline {
     const eventDeserializer = this.deserializers.get(event);
     if (eventDeserializer) {
       payload = eventDeserializer(payload);
+    }
+
+    const validate = this.validators.get(event);
+    if (validate) {
+      let ok = false;
+      try {
+        ok = validate(payload) === true;
+      } catch {
+        ok = false;
+      }
+      if (!ok) {
+        this.log.warn('[SharedWS] ✗ incoming dropped: failed validation', event);
+        try {
+          this.onInvalid?.(event, payload);
+        } catch (e) {
+          this.log.error('[SharedWS] onInvalid threw', e);
+        }
+        return null;
+      }
     }
 
     this.log.debug('[SharedWS] ← recv', event, { data: payload, raw: data });
