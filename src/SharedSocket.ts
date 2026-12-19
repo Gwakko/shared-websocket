@@ -25,6 +25,8 @@ interface SharedSocketOptions {
   /** Abandon a connection attempt that is not open after this many ms and retry. 0 = browser default. */
   connectTimeout?: number;
   sendBuffer?: number;
+  /** Drop frames buffered while offline for longer than this many ms instead of sending them late. 0 = keep. */
+  messageTtl?: number;
   auth?: () => string | Promise<string>;
   authToken?: string;
   authParam?: string;
@@ -49,7 +51,7 @@ interface SharedSocketOptions {
 export class SharedSocket implements Disposable {
   private ws: WebSocket | null = null;
   private _state: SocketState = 'closed';
-  private buffer: unknown[] = [];
+  private buffer: Array<{ data: unknown; at: number }> = [];
   private disposed = false;
   /** Bumped on every connect()/reconnect()/disconnect() so an in-flight connect can detect it was superseded. */
   private connectGen = 0;
@@ -70,7 +72,8 @@ export class SharedSocket implements Disposable {
   /** Persisted across attempts so the delay actually grows; reset on open/manual reconnect. */
   private backoffGen: Generator<number> | null = null;
 
-  private readonly opts: Required<Omit<SharedSocketOptions, 'auth' | 'authToken' | 'authParam' | 'guest' | 'authTransport' | 'authSubprotocolPrefix' | 'buildAuthFrame' | 'onAuthError' | 'pingPayload' | 'serialize' | 'deserialize' | 'authFailureCloseCodes' | 'heartbeatTimeout' | 'connectTimeout'>> & {
+  private readonly opts: Required<Omit<SharedSocketOptions, 'auth' | 'authToken' | 'authParam' | 'guest' | 'authTransport' | 'authSubprotocolPrefix' | 'buildAuthFrame' | 'onAuthError' | 'pingPayload' | 'serialize' | 'deserialize' | 'authFailureCloseCodes' | 'heartbeatTimeout' | 'connectTimeout' | 'messageTtl'>> & {
+    messageTtl: number;
     authFailureCloseCodes: ReadonlySet<number>;
     heartbeatTimeout: number;
     connectTimeout: number;
@@ -100,6 +103,7 @@ export class SharedSocket implements Disposable {
       heartbeatInterval: options.heartbeatInterval ?? SOCKET_DEFAULTS.HEARTBEAT_INTERVAL,
       heartbeatTimeout: options.heartbeatTimeout ?? 0,
       connectTimeout: options.connectTimeout ?? 0,
+      messageTtl: options.messageTtl ?? 0,
       sendBuffer: options.sendBuffer ?? SOCKET_DEFAULTS.SEND_BUFFER,
       auth: options.auth,
       authToken: options.authToken,
@@ -235,7 +239,7 @@ export class SharedSocket implements Disposable {
     }
     if (this._state === 'reconnecting' || this._state === 'connecting') {
       if (this.buffer.length < this.opts.sendBuffer) {
-        this.buffer.push(data);
+        this.buffer.push({ data, at: Date.now() });
         return true;
       }
     }
@@ -312,8 +316,10 @@ export class SharedSocket implements Disposable {
 
   private flushBuffer(): void {
     const pending = this.buffer.splice(0);
+    const now = Date.now();
     for (const item of pending) {
-      this.send(item);
+      if (this.opts.messageTtl > 0 && now - item.at > this.opts.messageTtl) continue; // stale: don't send late
+      this.send(item.data);
     }
   }
 

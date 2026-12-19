@@ -160,6 +160,29 @@ describe.each(SOURCES)('worker protocol — %s', (_name, path) => {
     expect(MockWebSocket.instances).toHaveLength(1);
   });
 
+  it('messageTtl: frames buffered offline for longer than the ttl are dropped on flush', async () => {
+    const w = await load(path);
+    w.send({ type: 'connect', url: 'wss://x/', protocols: [], messageTtl: 1000 });
+    const sock = MockWebSocket.last(); // still connecting: sends are buffered
+    w.send({ type: 'send', data: { n: 'old' } });
+    await vi.advanceTimersByTimeAsync(1500);
+    w.send({ type: 'send', data: { n: 'fresh' } });
+    sock.open();
+    const sent = sock.sent.map((x) => JSON.parse(x as string));
+    expect(sent).toContainEqual({ n: 'fresh' });
+    expect(sent).not.toContainEqual({ n: 'old' });
+  });
+
+  it('messageTtl off (default): old buffered frames are still delivered', async () => {
+    const w = await load(path);
+    w.send({ type: 'connect', url: 'wss://x/', protocols: [] });
+    const sock = MockWebSocket.last();
+    w.send({ type: 'send', data: { n: 'old' } });
+    await vi.advanceTimersByTimeAsync(60_000);
+    sock.open();
+    expect(sock.sent.map((x) => JSON.parse(x as string))).toContainEqual({ n: 'old' });
+  });
+
   it('honours pingPayload on heartbeat', async () => {
     const w = await load(path);
     connect(w, { heartbeatInterval: 1000, pingPayload: { type: 'hello' } });

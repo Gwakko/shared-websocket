@@ -31,6 +31,7 @@ interface WorkerCommand {
   heartbeatTimeout?: number;
   connectTimeout?: number;
   bufferSize?: number;
+  messageTtl?: number;
   /** connect: ask the main thread for a fresh URL (token) before each automatic reconnect. */
   refreshUrl?: boolean;
   pingPayload?: unknown;
@@ -40,7 +41,8 @@ interface WorkerCommand {
 
 let ws: WebSocket | null = null;
 let state: SocketState = 'closed';
-let buffer: unknown[] = [];
+let buffer: Array<{ data: unknown; at: number }> = [];
+let messageTtl = 0;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let disposed = false;
@@ -164,7 +166,7 @@ function send(data: unknown) {
     ws.send(JSON.stringify(data));
   } else if (state === 'connecting' || state === 'reconnecting') {
     if (buffer.length < maxBuffer) {
-      buffer.push(data);
+      buffer.push({ data, at: Date.now() });
     }
   }
 }
@@ -191,8 +193,10 @@ function disconnect() {
 
 function flushBuffer() {
   const pending = buffer.splice(0);
+  const now = Date.now();
   for (const item of pending) {
-    send(item);
+    if (messageTtl > 0 && now - item.at > messageTtl) continue; // stale: don't send late
+    send(item.data);
   }
 }
 
@@ -292,6 +296,7 @@ self.onmessage = (ev: MessageEvent<WorkerCommand>) => {
       if (cmd.heartbeatTimeout) heartbeatTimeout = cmd.heartbeatTimeout;
       if (cmd.connectTimeout !== undefined) connectTimeout = cmd.connectTimeout;
       if (cmd.bufferSize) maxBuffer = cmd.bufferSize;
+      if (cmd.messageTtl !== undefined) messageTtl = cmd.messageTtl;
       if (cmd.pingPayload !== undefined) pingPayload = cmd.pingPayload;
       refreshUrl = cmd.refreshUrl === true;
       firstMessage = cmd.firstMessage;

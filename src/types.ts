@@ -214,6 +214,14 @@ export interface SharedWebSocketOptions<TEvents extends EventMap = EventMap> {
    */
   recoverOnActivate?: boolean;
   sendBuffer?: number;
+  /**
+   * Time-to-live (ms) for sends queued while the connection is down. After a
+   * reconnect, anything that waited longer than this is dropped instead of being
+   * delivered late (stale "typing" pings, cursor positions…). Applies to the
+   * leader's send buffer (main thread and worker) and to the follower outbox.
+   * Default: 0 (keep until delivered or evicted by `sendBuffer` / `outboundBufferSize`).
+   */
+  messageTtl?: number;
   /** Auth token provider — called before each connect/reconnect. */
   auth?: () => string | Promise<string>;
   /** Static auth token (alternative to auth callback). */

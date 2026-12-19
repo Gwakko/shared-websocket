@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`messageTtl`** — sends queued while offline are dropped, not delivered late, once older than N ms
+  (leader buffer on the main thread and in workers, plus the follower outbox). Re-copy
+  `socket.worker.template.txt` if you use your own worker.
 - **`onPattern(glob, handler)`** — subscribe to every event matching a glob such as `order.*`;
   the handler receives `(data, event, raw)`.
 

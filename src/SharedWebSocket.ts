@@ -178,6 +178,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
       options.outboundBufferSize ?? WS_DEFAULTS.OUTBOUND_BUFFER_SIZE,
       (kind, payload) => this.framePipeline.transmit(kind, payload),
       this.log,
+      options.messageTtl ?? 0,
     );
     this.subscriptions = new SubscriptionRegistry(
       this.bus,
@@ -1324,6 +1325,7 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap, TRequests exte
       heartbeatTimeout: this.options.heartbeatTimeout,
       connectTimeout: this.options.connectTimeout,
       sendBuffer: this.options.sendBuffer,
+      messageTtl: this.options.messageTtl,
       pingPayload: this.proto.ping,
     };
 

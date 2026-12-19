@@ -1180,3 +1180,18 @@ network before failing an attempt. Works on the main thread and in Worker mode
 (the worker protocol's `connect` message now carries `connectTimeout`; the
 built-in and inline workers are updated, re-copy `socket.worker.template.txt`
 if you use your own worker).
+
+## messageTtl
+
+```ts
+new SharedWebSocket(url, { messageTtl: 10_000 }); // default: 0 (keep until delivered)
+```
+
+Sends queued while the connection is down are dropped instead of delivered late
+once they are older than `messageTtl` ms. Useful for perishable messages
+(typing indicators, cursor positions) that would otherwise arrive minutes
+stale after a reconnect. It applies to the leader's send buffer (main thread and
+Worker mode) and to the follower outbox that survives leader handover. Dropped
+frames are discarded silently; it does not affect messages sent while connected.
+The worker protocol's `connect` message now carries `messageTtl`; re-copy
+`socket.worker.template.txt` if you use your own worker.

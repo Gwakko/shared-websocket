@@ -13,7 +13,7 @@ interface OutboxEntry {
 }
 
 /** Subset of an OutboxEntry shared across tabs (no local-only timestamp). */
-type ReplayEntry = Pick<OutboxEntry, 'id' | 'kind' | 'payload'>;
+type ReplayEntry = Pick<OutboxEntry, 'id' | 'kind' | 'payload' | 'enqueuedAt'>;
 
 /**
  * At-least-once outbox for follower-originated dispatches.
@@ -40,6 +40,8 @@ export class Outbox implements Disposable {
     /** Writes a frame to the live socket — supplied by the owner (FramePipeline). */
     private readonly transmit: (kind: FrameKind, payload: FramePayload) => TransmitResult,
     private readonly log: Logger,
+    /** Entries older than this many ms are discarded at replay instead of sent late (0 = keep). */
+    private readonly ttl: number = 0,
   ) {
     // Originator drops its entry once the leader confirms the dispatch (or, on
     // leader change, the new leader confirms replay).
@@ -99,7 +101,14 @@ export class Outbox implements Disposable {
     if (entries.length === 0) return;
 
     let sent = 0;
+    const now = Date.now();
     for (const e of entries) {
+      if (this.ttl > 0 && now - e.enqueuedAt > this.ttl) {
+        // Too old to be useful: drop everywhere without sending.
+        this.pending.delete(e.id);
+        this.bus.publish(BUS.DISPATCH_FLUSHED, { id: e.id });
+        continue;
+      }
       // Keep the entry if the socket couldn't take it — a later connect retries.
       if (this.transmit(e.kind, e.payload) === 'undeliverable') continue;
       // Remove from own pending (publish doesn't echo to self) and tell any
@@ -119,7 +128,7 @@ export class Outbox implements Disposable {
   private gather(timeoutMs: number = WS_DEFAULTS.GATHER_PENDING_TIMEOUT): Promise<ReplayEntry[]> {
     const seen = new Map<string, ReplayEntry>();
     for (const e of this.pending.values()) {
-      seen.set(e.id, { id: e.id, kind: e.kind, payload: e.payload });
+      seen.set(e.id, { id: e.id, kind: e.kind, payload: e.payload, enqueuedAt: e.enqueuedAt });
     }
     const replyId = generateId();
 
@@ -128,7 +137,7 @@ export class Outbox implements Disposable {
         busPendingReply(replyId),
         (msg) => {
           for (const e of msg.entries) {
-            if (!seen.has(e.id)) seen.set(e.id, { id: e.id, kind: e.kind, payload: e.payload });
+            if (!seen.has(e.id)) seen.set(e.id, { id: e.id, kind: e.kind, payload: e.payload, enqueuedAt: e.enqueuedAt });
           }
         },
       );
