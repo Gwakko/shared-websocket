@@ -4,6 +4,31 @@ All notable changes to `@gwakko/shared-websocket` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Logout during an in-flight token refresh is no longer undone.** The refresh
+  result is discarded if the user was deauthenticated/revoked meanwhile.
+- **Auth-scoped channels/topics are dropped in every tab on logout/revocation**
+  (previously only the leader left them; followers kept handlers and re-joined
+  them on the next reconnect or handover).
+- **`channel.leave()` / `unsubscribe()` no longer cut off other handles/tabs.**
+  The server-side leave is sent only once no handle in this tab and no other tab
+  uses the channel/topic (~150 ms cross-tab check).
+- **`SharedSocket` reconnect backoff now actually grows** (was stuck at ~1 s).
+- **No connection is opened after dispose/supersede while `auth()` is pending**
+  (`SharedSocket`, `WorkerSocket`) — previously this leaked a live socket.
+- **Worker mode re-resolves `auth()` on every reconnect** (new
+  `url-request`/`url`/`url-failed` worker messages; custom `workerUrl` workers
+  that don't implement them keep the old behaviour). `reconnect()` also works
+  when the first `auth()` failed, and the worker honours `pingPayload`.
+- **`request()` no longer cross-wires responses.** Requests now carry a
+  top-level `requestId`; a response echoing a different `requestId` is ignored,
+  and legacy servers that just echo the event name resolve one request per
+  response (oldest first). Servers that reject unknown top-level fields should
+  be told about `requestId`, or drop it in an outgoing middleware/`frameBuilder`.
+
 ## [0.17.3]
 
 ### Changed

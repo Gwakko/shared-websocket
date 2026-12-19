@@ -89,6 +89,10 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
   /** At-least-once buffer + replay for follower-originated dispatches. */
   private readonly outbox: Outbox;
   private serializers = new Map<string, (data: unknown) => unknown>();
+  /** Pending leader-side request ids per event name, oldest first (legacy echo matching). */
+  private readonly pendingRequestsByEvent = new Map<string, string[]>();
+  /** Frames already consumed by a legacy (no-requestId) request match. */
+  private readonly claimedLegacyFrames = new WeakSet<object>();
   /**
    * Channel/topic bookkeeping + cross-tab subscription replay. Holds the full
    * set used for incoming-event routing and leader-handover replay; auth-scoped
@@ -639,10 +643,17 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
   }
 
   /**
-   * Leader-side request/response over the live socket. Sends the event, then
-   * resolves with the first matching response frame (matched by event name or
-   * a `requestId` field), or rejects on timeout. Used by both the local
-   * `request()` fast-path and the `ws:request` responder for followers.
+   * Leader-side request/response over the live socket. Sends the event with a
+   * unique top-level `requestId`, then resolves with the matching response
+   * frame, or rejects on timeout. Used by both the local `request()` fast-path
+   * and the `ws:request` responder for followers.
+   *
+   * Matching rules (a frame must never resolve someone else's request):
+   *  1. `frame.requestId === ours`          → ours.
+   *  2. `frame.requestId` set but different → belongs to another request; ignore.
+   *  3. no `requestId`, same event name     → legacy echo servers; resolves only
+   *     the OLDEST pending request for that event, so concurrent same-event
+   *     requests each consume one response instead of all taking the same one.
    */
   private performRequest(event: string, data: unknown, timeout: number): Promise<unknown> {
     return new Promise((resolve, reject) => {
@@ -651,25 +662,50 @@ export class SharedWebSocket<TEvents extends EventMap = EventMap> implements Dis
         reject(new Error('SharedWebSocket.request: no socket on leader'));
         return;
       }
+      const requestId = generateId();
+      const queue = this.pendingRequestsByEvent.get(event) ?? [];
+      queue.push(requestId);
+      this.pendingRequestsByEvent.set(event, queue);
+
       let settled = false;
       const finish = (fn: () => void) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
         unsub();
+        const q = this.pendingRequestsByEvent.get(event);
+        if (q) {
+          const i = q.indexOf(requestId);
+          if (i !== -1) q.splice(i, 1);
+          if (q.length === 0) this.pendingRequestsByEvent.delete(event);
+        }
         fn();
       };
       const unsub = socket.onMessage((response: unknown) => {
-        const res = response as Record<string, unknown> | undefined;
-        if (res?.[this.proto.eventField] === event || res?.requestId) {
-          finish(() => resolve(res?.[this.proto.dataField] ?? response));
+        const res = response as Record<string, unknown> | null | undefined;
+        if (!res || typeof res !== 'object') return;
+        const echoed = res.requestId;
+        let isMine = echoed === requestId;
+        if (
+          !isMine &&
+          echoed === undefined &&
+          res[this.proto.eventField] === event &&
+          !this.claimedLegacyFrames.has(res) &&
+          this.pendingRequestsByEvent.get(event)?.[0] === requestId
+        ) {
+          // Every pending request sees the same frame object; mark it so the
+          // next-oldest request (which becomes head once we settle) can't
+          // consume the same response.
+          this.claimedLegacyFrames.add(res);
+          isMine = true;
         }
+        if (isMine) finish(() => resolve(res[this.proto.dataField] ?? response));
       });
       const timer = setTimeout(
         () => finish(() => reject(new Error(`SharedWebSocket.request: timeout for "${event}"`))),
         timeout,
       );
-      this.framePipeline.transmit('event', { event, data });
+      this.framePipeline.transmit('event', { event, data, extras: { requestId } });
     });
   }
 
